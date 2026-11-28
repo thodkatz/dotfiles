@@ -2,8 +2,8 @@
 # screen-layout: set the screens for whatever is plugged in now. .xinitrc runs it at login; run it again (or press
 # the display key, Fn+F7, bound in ~/.config/sxhkd/media-keys) after docking or re-plugging a monitor.
 #   no external monitor: the laptop's screen alone, 192 dpi;
-#   one: it is the primary, the laptop's screen mirrors it, 96 dpi;
-#   two: the ThinkVision primary, the Dell on its right in portrait, the laptop's screen mirrors the ThinkVision.
+#   one: it is the primary, the laptop's screen off, 96 dpi;
+#   two: the ThinkVision primary, the Dell on its right in portrait, the laptop's screen off.
 # The outputs' names change with the dock, its port and the laptop's port (DP-1-1, DP-3-1, ...), so the Dell is
 # told by the name in its EDID ("DELL ..."); with two and no Dell, the first is primary, the second unrotated.
 # Every other output is switched off, a stale one a re-dock left configured included.
@@ -40,11 +40,6 @@ external_outputs() {
     END { flush() }'
 }
 
-# an output's preferred mode (the one marked +), e.g. 1920x1080
-preferred() { xrandr --current | awk -v o="$1" '$1 == o { f = 1; next } f && /^[^ ]/ { exit } f && /\+/ { print $1; exit }'; }
-# whether an output lists a mode
-has_mode() { xrandr --current | awk -v o="$1" -v m="$2" '$1 == o { f = 1; next } f && /^[^ ]/ { exit } f && $1 == m { r = 1 } END { exit !r }'; }
-
 mapfile -t ext < <(external_outputs)
 main='' right='' rot=normal
 for e in "${ext[@]}"; do
@@ -57,21 +52,13 @@ for e in "${ext[@]}"; do
   fi
 done
 
-args=() used=(eDP-1)
+args=() used=()
 if [[ -z $main ]]; then
-  args=(--output eDP-1 --auto --primary --pos 0x0 --rotate normal --scale 1x1)
+  args=(--output eDP-1 --auto --primary --pos 0x0 --rotate normal --scale 1x1); used+=(eDP-1)
   dpi=192
 else
   args=(--output "$main" --auto --primary --pos 0x0 --rotate normal); used+=("$main")
   [[ -n $right ]] && { args+=(--output "$right" --auto --rotate "$rot" --right-of "$main"); used+=("$right"); }
-  # the mirror runs the panel at the primary's own mode (the panel scales it): an xrandr transform (--scale-from)
-  # makes the mouse pointer flicker on the shared screen with the modesetting driver (seen 2026-11-28)
-  mode=$(preferred "$main")
-  if [[ -n $mode ]] && has_mode eDP-1 "$mode"; then
-    args+=(--output eDP-1 --mode "$mode" --scale 1x1 --rotate normal --same-as "$main")
-  else
-    args+=(--output eDP-1 --auto --rotate normal --same-as "$main" ${mode:+--scale-from "$mode"})
-  fi
   dpi=96
 fi
 for o in $(xrandr --current | awk '$2 == "connected" || $2 == "disconnected" { print $1 }'); do
