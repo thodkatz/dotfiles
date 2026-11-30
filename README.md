@@ -254,13 +254,17 @@ Not a stow package: `fj`'s only config, `~/.local/share/forgejo-cli/keys.json`, 
 and `fj` writes it itself. So it's set by hand, once per machine. Forgejo runs on the nixos host as
 `git.thodkatz.ts.net`, with git over ssh on port 222 (selfhosted #16). `fj` builds its API URL from the git remote,
 port included, so a clone of `ssh://git@git.thodkatz.ts.net:222/thodkatz/<repo>.git` makes it call
-`https://git.thodkatz.ts.net:222`. An alias keyed by that host and port sends it to the web host instead:
+`https://git.thodkatz.ts.net:222`. An alias keyed by that host and port sends it to the web host instead. It needs `fj`
+(forgejo-cli) and `jq`:
 
 ```shell
-( umask 077; f=~/.local/share/forgejo-cli/keys.json; mkdir -p "${f%/*}"   # 077: the file holds tokens
-  [ -s "$f" ] || echo '{"hosts":{},"aliases":{},"default_ssh":[]}' > "$f"
-  jq '.aliases["git.thodkatz.ts.net:222"] = "git.thodkatz.ts.net"' "$f" > "$f.new" && mv "$f.new" "$f" )
-fj -H git.thodkatz.ts.net auth add-token   # reads the token from stdin
+( set -e; umask 077; f=~/.local/share/forgejo-cli/keys.json; mkdir -p "${f%/*}"   # 077: the file holds tokens
+  [ -e "$f" ] || echo '{}' > "$f"
+  jq -s -e 'length == 1 and (.[0] | type == "object")' "$f" >/dev/null || { echo "$f: not one JSON object, left as it is" >&2; exit 1; }
+  # fj 0.7.0 rejects a file without "hosts": its empty shape, then the file's own keys, then the alias
+  jq '{hosts: {}, aliases: {}, default_ssh: []} + . | .aliases["git.thodkatz.ts.net:222"] = "git.thodkatz.ts.net"' "$f" > "$f.new"
+  mv "$f.new" "$f" )
+read -rsp 'forgejo token: ' t && echo && printf %s "$t" | fj -H git.thodkatz.ts.net auth add-token; unset t
 ```
 
 Check: `fj repo view` in a clone of a private repo prints it. The laptop reaches caddy's 443 over the tailnet, and
