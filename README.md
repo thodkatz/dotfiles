@@ -248,6 +248,27 @@ A change to the config or the renderer shows at the line's next refresh. To bump
 version first (`bats tests/statusline.bats` uses a stub, so also run the renderer by hand): the join relies on how it
 closes its line, and a line that closes another way gets our box after a gap.
 
+## fj: Forgejo's CLI, against git.thodkatz.ts.net
+
+Not a stow package: `fj`'s only config, `~/.local/share/forgejo-cli/keys.json`, holds its tokens (this repo is public),
+and `fj` writes it itself. So it's set by hand, once per machine. Forgejo runs on the nixos host as
+`git.thodkatz.ts.net`, with git over ssh on port 222 (selfhosted #16). `fj` builds its API URL from the git remote,
+port included, so a clone of `ssh://git@git.thodkatz.ts.net:222/thodkatz/<repo>.git` makes it call
+`https://git.thodkatz.ts.net:222`. An alias keyed by that host and port sends it to the web host instead:
+
+```shell
+( umask 077; f=~/.local/share/forgejo-cli/keys.json; mkdir -p "${f%/*}"   # 077: the file holds tokens
+  [ -s "$f" ] || echo '{"hosts":{},"aliases":{},"default_ssh":[]}' > "$f"
+  jq '.aliases["git.thodkatz.ts.net:222"] = "git.thodkatz.ts.net"' "$f" > "$f.new" && mv "$f.new" "$f" )
+fj -H git.thodkatz.ts.net auth add-token   # reads the token from stdin
+```
+
+Check: `fj repo view` in a clone of a private repo prints it. The laptop reaches caddy's 443 over the tailnet, and
+trusts its `tls internal` root CA already (selfhosted's `docs/guides/network-and-caddy.md`). The nixed guests are
+different: they reach forgejo's https only on 8443, and nixed writes their alias itself (nixed #51,
+`docs/knowledge/fj-ssh-port-alias.md` there), so in a guest only the token is by hand,
+`fj -H git.thodkatz.ts.net:8443 auth add-token`.
+
 ## Code
 
 Extensions aren't auto-installed (locally or on remote hosts) — install them on demand:
