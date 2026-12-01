@@ -12,7 +12,7 @@ sudo pacman -S otf-monaspace-nerdfonts   # alacritty's font: Monaspace Neon with
 sudo pacman -S noto-fonts-emoji          # the dashboard's status icons: 🤖 💬 ✅
 mkdir -p ~/.config/agent-methodology ~/.config/systemd/user ~/.local/bin   # so stow links files into them, not the directories
 stow -t "$HOME" --dotfiles -R zsh vim doom x11 git alacritty autostart dunst i3 nvim picom polybar rofi sxhkd systemd tmux vscode scripts claude
-npm install -g --prefix ~/.local @owloops/claude-powerline@1.32.8   # the status line's boxes (below); needs npm (Arch: `sudo pacman -S npm`)
+npm install -g --prefix ~/.local @owloops/claude-powerline@$(sed -n 's/^version=//p' claude/dot-config/claude-powerline/pin)   # the status line's boxes (below), at the pin; needs npm (Arch: `sudo pacman -S npm`)
 ```
 
 (run from the repo root; `-R` restows, so it's safe to rerun after editing a package or to
@@ -241,12 +241,14 @@ the config beside itself in the checkout):
 ```shell
 mkdir -p ~/.config/agent-methodology
 ln -sfn /workspace/dotfiles/claude/dot-config/agent-methodology/statusline-render ~/.config/agent-methodology/
-npm install -g --prefix ~/.local @owloops/claude-powerline@1.32.8   # into ~/.local/bin; no dependencies
+npm install -g --prefix ~/.local @owloops/claude-powerline@$(sed -n 's/^version=//p' /workspace/dotfiles/claude/dot-config/claude-powerline/pin)   # into ~/.local/bin; no dependencies
 ```
 
-A change to the config or the renderer shows at the line's next refresh. To bump claude-powerline, try the new
-version first (`bats tests/statusline.bats` uses a stub, so also run the renderer by hand): the join relies on how it
-closes its line, and a line that closes another way gets our box after a gap.
+A change to the config or the renderer shows at the line's next refresh. claude-powerline's version is pinned in
+`claude/dot-config/claude-powerline/pin`, with its tarball's sha256, which agentvm's guests install from and check.
+To bump it, change both lines there, and try the new version first (`bats tests/statusline.bats` uses a stub, so also
+run the renderer by hand): the join relies on how it closes its line, and a line that closes another way gets our box
+after a gap.
 
 ## Forgejo at git.thodkatz.ts.net: a machine's setup
 
