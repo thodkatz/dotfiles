@@ -256,16 +256,22 @@ Forgejo runs on the nixos host as `git.thodkatz.ts.net` (it was `git.thodkatz.co
 selfhosted #16), with git over ssh on port 222 and the web on caddy's 443, both over the tailnet. Once per machine
 (the laptop; the nixed guests are set up by nixed, below):
 
-**1. The clones' remotes.** Every clone of a repo there, from any form of the old remote
-(`ssh://git@git-ssh.thodkatz.com/thodkatz/<repo>.git`, `ssh://git@git-ssh.thodkatz.com:222/thodkatz/<repo>.git` or
-`git@git-ssh.thodkatz.com:thodkatz/<repo>.git`):
+**1. The clones' remotes.** Every clone of a repo there (`~/repos/<repo>` or `~/repos/<folder>/<repo>`), from any
+form of the old remote (`ssh://git@git-ssh.thodkatz.com/thodkatz/<repo>.git`,
+`ssh://git@git-ssh.thodkatz.com:222/thodkatz/<repo>.git` or `git@git-ssh.thodkatz.com:thodkatz/<repo>.git`), and one
+an earlier version of this snippet left as `ssh://git@git.thodkatz.ts.net:222/222/thodkatz/<repo>.git`. It runs in
+bash and zsh, and a second run changes nothing:
 
 ```shell
-for d in ~/repos/*/ ~/repos/*/*/; do
-  u=$(git -C "$d" remote get-url origin 2>/dev/null) || continue
-  case $u in *git-ssh.thodkatz.com[:/]*) ;; *) continue ;; esac
-  p=${u#*git-ssh.thodkatz.com}; p=$(printf %s "$p" | sed -E 's#^:[0-9]+/##; s#^[:/]##')   # drop a :<port>/, then the : or /
-  git -C "$d" remote set-url origin "ssh://git@git.thodkatz.ts.net:222/$p" && echo "repointed ${d%/}"
+find ~/repos -mindepth 2 -maxdepth 3 -name .git -prune | while IFS= read -r g; do
+  d=${g%/.git}; u=$(git -C "$d" remote get-url origin 2>/dev/null) || continue
+  case $u in
+    *git-ssh.thodkatz.com[:/]*) p=${u#*git-ssh.thodkatz.com} ;;
+    *git.thodkatz.ts.net:222/222/*) p=${u#*git.thodkatz.ts.net:222/222/} ;;   # the earlier version's /222/
+    *) continue ;;
+  esac
+  p=$(printf %s "$p" | sed -E 's#^:[0-9]+/##; s#^[:/]##')   # drop a :<port>/, then the : or /
+  git -C "$d" remote set-url origin "ssh://git@git.thodkatz.ts.net:222/$p" && echo "repointed $d"
 done
 ```
 
