@@ -8,12 +8,16 @@
 # The outputs' names change with the dock, its port and the laptop's port (DP-1-1, DP-3-1, ...), so the monitors are
 # told by their EDID: the maker's PNP ID (PHL, LEN, DEL) and the monitor name.
 # Every other output is switched off, a stale one a re-dock left configured included.
-# Usage: screen-layout [-n]   (-n: print the xrandr command, change nothing)
+# Then it sets the wallpaper, with feh: a screen in portrait gets the portrait one, every other the landscape one.
+# Usage: screen-layout [-n]   (-n: print the xrandr and feh commands, change nothing)
 set -uo pipefail
 
 primary_rank=(PHL LEN)   # makers, the primary first: PHL Philips, LEN Lenovo (ThinkVision); unlisted ones come last
 # the maker of a monitor that stands vertically, and the way it is turned (if it comes out upside down: left)
 declare -A rotate=([LEN]=right [DEL]=right)   # the Dell: right, left came out upside down (2026-11-28)
+# the wallpapers: the portrait one from the wallpapers package, the landscape one dwm's (it set it before, 2026-12-01)
+landscape=$HOME/repos/personal/dwm/best_wallpaper_jazz_2.png
+portrait=$HOME/.local/share/wallpapers/musashi.jpg
 dry=; [ "${1:-}" = -n ] && dry=1
 
 # each connected external output, as "output<TAB>maker<TAB>monitor name" (maker's PNP ID and name from the EDID)
@@ -77,7 +81,13 @@ for o in $(xrandr --current | awk '$2 == "connected" || $2 == "disconnected" { p
   [[ " ${used[*]} " == *" $o "* ]] || args+=(--output "$o" --off)
 done
 
+# feh gives its images to the screens in Xinerama order, which puts the primary first
+walls=("$landscape")
+[[ -n $right ]] && { if [[ $rot == normal ]]; then walls+=("$landscape"); else walls+=("$portrait"); fi; }
+
 echo "xrandr ${args[*]}"
+echo "feh --no-fehbg --bg-fill ${walls[*]}"
 [[ -n $dry ]] && exit 0
 xrandr "${args[@]}"
 xrdb -merge <(echo "Xft.dpi: $dpi")
+if command -v feh >/dev/null; then feh --no-fehbg --bg-fill "${walls[@]}"; else echo "screen-layout: no feh, wallpaper not set" >&2; fi

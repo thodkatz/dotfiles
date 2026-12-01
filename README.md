@@ -11,7 +11,7 @@ sudo pacman -S stow     # if not already installed
 sudo pacman -S otf-monaspace-nerdfonts   # alacritty's font: Monaspace Neon with Nerd Font icons (workmux's); 0.5 GB, all five Monaspace fonts
 sudo pacman -S noto-fonts-emoji          # the dashboard's status icons: 🤖 💬 ✅
 mkdir -p ~/.config/agent-methodology ~/.config/systemd/user ~/.local/bin   # so stow links files into them, not the directories
-stow -t "$HOME" --dotfiles -R zsh vim doom x11 git alacritty autostart dunst i3 nvim picom polybar rofi sxhkd systemd tmux vscode scripts claude
+stow -t "$HOME" --dotfiles -R zsh vim doom x11 git alacritty autostart dunst i3 nvim picom polybar rofi sxhkd systemd tmux vscode scripts claude wallpapers
 npm install -g --prefix ~/.local @owloops/claude-powerline@$(sed -n 's/^version=//p' claude/dot-config/claude-powerline/pin)   # the status line's boxes (below), at the pin; needs npm (Arch: `sudo pacman -S npm`)
 ```
 
@@ -54,7 +54,10 @@ primary, the ThinkVision on its right in portrait, the laptop's screen off (with
 ThinkVision primary and the Dell in portrait). The outputs' names change with the dock and the ports, so the monitors
 are told by their EDID maker (`PHL`, `LEN`, `DEL`): `primary_rank` in the script orders the makers for the primary,
 `rotate` names the ones standing vertically and their turn (`right`; if one comes out upside down, `left`). Every
-other output is switched off. `screen-layout -n` prints the `xrandr` command without running it.
+other output is switched off. Then it sets the wallpaper with `feh` (`sudo pacman -S feh`): a screen in portrait gets
+`~/.local/share/wallpapers/musashi.jpg` (the `wallpapers` package), every other one dwm's
+`~/repos/personal/dwm/best_wallpaper_jazz_2.png`. `screen-layout -n` prints the `xrandr` and `feh` commands without
+running them.
 
 ## Terminal
 
