@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# xrandr stub for tests/screen-layout.bats: --prop and --current print $XRANDR_FIXTURE (tests/fixtures/xrandr-*).
+case "${1:-}" in
+  --prop | --current) cat "$XRANDR_FIXTURE" ;;
+  *) echo "xrandr stub: unexpected call: $*" >&2; exit 1 ;;
+esac

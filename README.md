@@ -49,10 +49,11 @@ start it, or run that `sxhkd` command once now.
 
 `screen-layout` (`scripts`) sets the screens for whatever is plugged in: `.xinitrc` runs it at login, and the display
 key (Fn+F7, `XF86Display` in `media-keys`) runs it again after docking or re-plugging a monitor. No external monitor:
-the laptop's screen, 192 dpi. One: it is the primary, the laptop's screen off, 96 dpi. Two: the ThinkVision
-primary, the Dell on its right in portrait (`dell_rotate=right`; `left` came out upside down), the laptop's screen
-off. The outputs' names change with the dock and the ports, so the Dell is picked
-by its EDID name containing `DELL` (`xrandr --prop`); with two and no Dell, the first output is the primary. Every
+the laptop's screen, 192 dpi. One: it is the primary, the laptop's screen off, 96 dpi. Two: the Philips
+primary, the ThinkVision on its right in portrait, the laptop's screen off (with the ThinkVision and a Dell, the
+ThinkVision primary and the Dell in portrait). The outputs' names change with the dock and the ports, so the monitors
+are told by their EDID maker (`PHL`, `LEN`, `DEL`): `primary_rank` in the script orders the makers for the primary,
+`rotate` names the ones standing vertically and their turn (`right`; if one comes out upside down, `left`). Every
 other output is switched off. `screen-layout -n` prints the `xrandr` command without running it.
 
 ## Terminal

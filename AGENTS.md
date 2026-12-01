@@ -41,6 +41,6 @@ https://github.com/bats-core/bats-core /tmp/bats` and run `LC_ALL=C.UTF-8 /tmp/b
 four minutes, light enough to run without `methodology heavy`:
 
 ```bash
-bats tests/              # tests/fleet.bats, tests/statusline.bats
-shellcheck tmux/dot-local/bin/fleet claude/dot-config/agent-methodology/statusline-render tests/stub/*   # clean: keep it so
+bats tests/              # tests/fleet.bats, tests/statusline.bats, tests/screen-layout.bats
+shellcheck tmux/dot-local/bin/fleet claude/dot-config/agent-methodology/statusline-render scripts/dot-local/bin/screen-layout tests/stub/*   # clean: keep it so
 ```

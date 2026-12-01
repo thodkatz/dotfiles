@@ -3,17 +3,20 @@
 # the display key, Fn+F7, bound in ~/.config/sxhkd/media-keys) after docking or re-plugging a monitor.
 #   no external monitor: the laptop's screen alone, 192 dpi;
 #   one: it is the primary, the laptop's screen off, 96 dpi;
-#   two: the ThinkVision primary, the Dell on its right in portrait, the laptop's screen off.
-# The outputs' names change with the dock, its port and the laptop's port (DP-1-1, DP-3-1, ...), so the Dell is
-# told by the name in its EDID ("DELL ..."); with two and no Dell, the first is primary, the second unrotated.
+#   two: the one first in primary_rank is the primary, the other stands on its right, in portrait if its maker is in
+#   rotate (the Philips primary, the ThinkVision in portrait; before it, the ThinkVision and a Dell in portrait).
+# The outputs' names change with the dock, its port and the laptop's port (DP-1-1, DP-3-1, ...), so the monitors are
+# told by their EDID: the maker's PNP ID (PHL, LEN, DEL) and the monitor name.
 # Every other output is switched off, a stale one a re-dock left configured included.
 # Usage: screen-layout [-n]   (-n: print the xrandr command, change nothing)
 set -uo pipefail
 
-dell_rotate=right   # the Dell stands vertically; left came out upside down on it (2026-11-28)
+primary_rank=(PHL LEN)   # makers, the primary first: PHL Philips, LEN Lenovo (ThinkVision); unlisted ones come last
+# the maker of a monitor that stands vertically, and the way it is turned (if it comes out upside down: left)
+declare -A rotate=([LEN]=right [DEL]=right)   # the Dell: right, left came out upside down (2026-11-28)
 dry=; [ "${1:-}" = -n ] && dry=1
 
-# each connected external output, as "output<TAB>monitor name" (name from the EDID)
+# each connected external output, as "output<TAB>maker<TAB>monitor name" (maker's PNP ID and name from the EDID)
 external_outputs() {
   xrandr --prop | awk '
     function name(hex,   k, off, i, c, s) {
@@ -31,7 +34,12 @@ external_outputs() {
       }
       return ""
     }
-    function flush() { if (out != "" && connected && out != "eDP-1") print out "\t" name(edid) }
+    function maker(hex,   v) {   # bytes 8-9: three letters, 5 bits each
+      if (length(hex) < 20) return ""
+      v = hexval[substr(hex, 17, 2)] * 256 + hexval[substr(hex, 19, 2)]
+      return sprintf("%c%c%c", 64 + int(v / 1024) % 32, 64 + int(v / 32) % 32, 64 + v % 32)
+    }
+    function flush() { if (out != "" && connected && out != "eDP-1") print out "\t" maker(edid) "\t" name(edid) }
     BEGIN { for (i = 0; i < 256; i++) hexval[sprintf("%02x", i)] = i }
     /^[^ \t]/ { flush(); out = $1; connected = ($2 == "connected"); edid = ""; inedid = 0; next }
     /^\tEDID:/ { inedid = 1; next }
@@ -41,16 +49,20 @@ external_outputs() {
 }
 
 mapfile -t ext < <(external_outputs)
+# rank each output by its maker's place in primary_rank, the order xrandr lists them breaking ties
+ranked=()
+for i in "${!ext[@]}"; do
+  mk=$(cut -f2 <<<"${ext[i]}") r=${#primary_rank[@]}
+  for j in "${!primary_rank[@]}"; do [[ ${primary_rank[j]} == "$mk" ]] && { r=$j; break; }; done
+  ranked+=("$r"$'\t'"$i")
+done
+mapfile -t order < <(printf '%s\n' "${ranked[@]}" | sort -n -k1,1 -k2,2 | cut -f2)
 main='' right='' rot=normal
-for e in "${ext[@]}"; do
-  if [[ ${e#*$'\t'} == *[Dd][Ee][Ll][Ll]* && -z $right && ${#ext[@]} -ge 2 ]]; then right=${e%%$'\t'*}; rot=$dell_rotate; fi
-done
-for e in "${ext[@]}"; do
-  o=${e%%$'\t'*}
-  if [[ $o != "$right" ]]; then
-    if [[ -z $main ]]; then main=$o; elif [[ -z $right ]]; then right=$o; fi
-  fi
-done
+[[ ${#order[@]} -ge 1 && -n ${order[0]} ]] && main=$(cut -f1 <<<"${ext[order[0]]}")
+if [[ ${#order[@]} -ge 2 ]]; then
+  right=$(cut -f1 <<<"${ext[order[1]]}")
+  rot=${rotate[$(cut -f2 <<<"${ext[order[1]]}")]:-normal}
+fi
 
 args=() used=()
 if [[ -z $main ]]; then
