@@ -239,17 +239,24 @@ agent-methodology's `statusline.sh` runs the renderer when it is there (agent-me
 fails, the line is the plain one.
 
 Set up, per machine where Claude Code runs. The laptop: the two lines in *Install* (the `claude` package, the pinned
-claude-powerline). A nixed guest has no stow, so link the renderer from the guest's checkout of dotfiles (it finds
-the config beside itself in the checkout):
+claude-powerline). A nixed guest gets both from nixed (`microvms/guest/base.nix`, nixed#57): claude-powerline as a
+package at this pin, and the renderer as a link to the guest's checkout of dotfiles (it finds the config beside itself
+in the checkout), so a pin bump is also a nixed change. A guest from before that switch, by hand:
 
 ```shell
 mkdir -p ~/.config/agent-methodology
 ln -sfn /workspace/dotfiles/claude/dot-config/agent-methodology/statusline-render ~/.config/agent-methodology/
-npm install -g --prefix ~/.local @owloops/claude-powerline@$(sed -n 's/^version=//p' /workspace/dotfiles/claude/dot-config/claude-powerline/pin)   # into ~/.local/bin; no dependencies
+# npm timed out on the registry in a nixed guest where curl did not (2026-12-03): fetch, check, install from the file
+pin=/workspace/dotfiles/claude/dot-config/claude-powerline/pin; v=$(sed -n 's/^version=//p' $pin); t=$(mktemp -d)
+curl -sSfL -o $t/c.tgz https://registry.npmjs.org/@owloops/claude-powerline/-/claude-powerline-$v.tgz
+echo "$(sed -n 's/^sha256=//p' $pin)  $t/c.tgz" | sha256sum -c && npm install -g --offline --prefix ~/.local $t/c.tgz
 ```
 
+Remove that `~/.local/bin/claude-powerline` once nixed's is installed: it comes first on the guest's PATH, so it would
+keep its version after a pin bump.
+
 A change to the config or the renderer shows at the line's next refresh. claude-powerline's version is pinned in
-`claude/dot-config/claude-powerline/pin`, with its tarball's sha256, which agentvm's guests install from and check.
+`claude/dot-config/claude-powerline/pin`, with its tarball's sha256, which agentvm's and nixed's guests install from and check.
 To bump it, change both lines there, and try the new version first (`bats tests/statusline.bats` uses a stub, so also
 run the renderer by hand): the join relies on how it closes its line, and a line that closes another way gets our box
 after a gap.

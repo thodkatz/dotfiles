@@ -1,6 +1,7 @@
 # claude-powerline's one pin: the version the renderer (../agent-methodology/statusline-render) is tried with, and
 # the sha256 of its npm tarball, https://registry.npmjs.org/@owloops/claude-powerline/-/claude-powerline-<version>.tgz
 # (it has no dependencies, so that tarball is all it installs). Read by README's install lines and by agentvm's
-# ansible/tasks/statusline.yml, which checks the sha256. A bump changes both lines (README, *Claude Code's status line*).
+# ansible/tasks/statusline.yml, which checks the sha256; nixed's microvms/guest/base.nix copies both lines. A bump
+# changes both lines (README, *Claude Code's status line*), and nixed's copy with them.
 version=1.32.8
 sha256=fd092f285445e8bdb74677e056aa2a35dca012306b9a4923703fc1de90a323e6
