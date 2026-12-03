@@ -173,7 +173,7 @@
   "ltex.language": "en-US",
   "ltex.statusBarItem": true,
   "ltex.additionalRules.enablePickyRules": true,
-  "ltex.languageToolHttpServerUri": "http://localhost:8081",
+  "ltex.languageToolHttpServerUri": "http://nixos.thodkatz.ts.net:8081",
   "ltex.disabledRules": {
     "en-US": [
       "TOO_LONG_SENTENCE"
