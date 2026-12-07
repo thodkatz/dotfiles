@@ -27,6 +27,28 @@ shown by dunst) when the battery drops to 20% and 10%, and a critical one at 5%,
 in resets it. The `systemd` package's `battery-notify.timer` runs it every minute:
 `systemctl --user enable --now battery-notify.timer` (needs `libnotify`).
 
+`repos-pull` keeps `~/thinkcentre-repos` about 10 s behind thinkcentre's `~/repos`. It's an Obsidian vault holding
+only the markdown and text files:
+- `repos/<repo>` holds each checkout;
+- `worktrees/<repo>/<name>` holds the agents' worktrees. They sit under `.claude/worktrees` on thinkcentre, a dot
+  folder that Obsidian hides.
+
+It is read-only: thinkcentre lets its key run nothing but `rrsync -ro` on `~/repos` (nixed's
+`modules/repos-pull.nix`). `node_modules`, Python venvs and other dot folders stay out. It's a disposable copy,
+outside the backup: the originals are thinkcentre's and the git remotes.
+
+The `systemd` package's `repos-pull.service` runs it in a loop. Setting it up:
+
+```shell
+sudo pacman -S rsync obsidian
+repos-pull key        # makes ~/.ssh/repos-pull; its public half goes into nixed (thinkcentre switched after)
+repos-pull once       # the first pass; then, to keep it current:
+systemctl --user enable --now repos-pull.service
+```
+
+Then, in Obsidian, *Open folder as vault* with `~/thinkcentre-repos`. `journalctl --user -u repos-pull` says when
+passes start failing (thinkcentre or the tailnet away), and when they work again.
+
 `~/.config/systemd/user` must be a real directory (the `mkdir -p` above), not a stow link into this repo: otherwise
 `systemctl --user enable` writes its `*.wants/` links into the checkout (they're git-ignored). To move an existing
 link out:

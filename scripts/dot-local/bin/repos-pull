@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# repos-pull: keeps ~/thinkcentre-repos, an Obsidian vault of the markdown and text files under thinkcentre's
+# ~/repos, about $REPOS_PULL_INTERVAL seconds behind:
+#   repos/<repo>/…            each checkout
+#   worktrees/<repo>/<name>/… the agents' worktrees (<repo>/.claude/worktrees there: Obsidian hides dot folders)
+# Read-only: thinkcentre lets this key run nothing but `rrsync -ro` on ~/repos (nixed, modules/repos-pull.nix).
+# A disposable copy, outside the laptop's backup: the originals are thinkcentre's and the git remotes.
+#
+#   repos-pull key    make the ssh key if missing, print its public half (it goes into nixed)
+#   repos-pull once   one pass
+#   repos-pull        a pass every $REPOS_PULL_INTERVAL seconds, for the systemd user service repos-pull.service
+set -euo pipefail
+shopt -s nullglob
+
+host=${REPOS_PULL_HOST:-theo@100.64.0.7}
+key=${REPOS_PULL_KEY:-$HOME/.ssh/repos-pull}
+vault=${REPOS_PULL_VAULT:-$HOME/thinkcentre-repos}
+stage=${REPOS_PULL_STAGE:-${XDG_CACHE_HOME:-$HOME/.cache}/repos-pull}
+interval=${REPOS_PULL_INTERVAL:-10}
+# One ssh connection kept open between passes, so a pass costs no handshake.
+rsh=${REPOS_PULL_RSH:-ssh -i $key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+-o ConnectTimeout=10 -o ControlMaster=auto -o ControlPath=${XDG_RUNTIME_DIR:-/tmp}/repos-pull-%C -o ControlPersist=120}
+
+# Each step ends in `|| return`: the loop calls pass in an `if`, where set -e doesn't apply.
+pass() {
+  mkdir -p "$stage" "$vault/repos" "$vault/worktrees" || return
+  # thinkcentre -> the stage: md and txt only, the worktrees in, every other dot folder (Obsidian hides them),
+  # node_modules and Python environments out. The first matching rule wins; -m drops the folders left empty.
+  rsync -a --delete --delete-excluded -m --safe-links \
+    --exclude=node_modules/ --exclude=venv/ --exclude=site-packages/ --exclude=__pycache__/ \
+    --include='/*/.claude/' --include='/*/.claude/worktrees/' --exclude='/*/.claude/*' \
+    --exclude='.*/' \
+    --include='*/' --include='*.[mM][dD]' --include='*.[tT][xX][tT]' --exclude='*' \
+    -e "$rsh" "$host:" "$stage/" || return
+  # The stage -> the vault, the worktrees moved out of the dot folder. Only repos/ and worktrees/ are written:
+  # the vault's .obsidian/ stays Obsidian's.
+  rsync -a --delete -m --exclude='/*/.claude/' "$stage/" "$vault/repos/" || return
+  local wt r d
+  for wt in "$stage"/*/.claude/worktrees/; do
+    r=${wt%/.claude/worktrees/}; r=${r##*/}
+    rsync -a --delete "$wt" "$vault/worktrees/$r/" || return
+  done
+  for d in "$vault"/worktrees/*/; do
+    r=${d%/}; r=${r##*/}
+    [ -d "$stage/$r/.claude/worktrees" ] || rm -rf -- "${d%/}" || return
+  done
+}
+
+case ${1:-loop} in
+  key)
+    [ -f "$key" ] || ssh-keygen -q -t ed25519 -N '' -C "repos-pull@$(uname -n)" -f "$key"
+    cat "$key.pub" ;;
+  once) pass ;;
+  loop)
+    # Says so once when passes start failing (thinkcentre or the tailnet away) and once when they work again.
+    ok=1
+    while :; do
+      if pass; then
+        [ "$ok" = 1 ] || echo "repos-pull: passes work again"
+        ok=1
+      else
+        [ "$ok" = 0 ] || echo "repos-pull: a pass failed; retrying every ${interval}s, quietly" >&2
+        ok=0
+      fi
+      sleep "$interval"
+    done ;;
+  *) echo "usage: repos-pull [key|once]" >&2; exit 2 ;;
+esac

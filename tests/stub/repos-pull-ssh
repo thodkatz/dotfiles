@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Stub ssh for tests/repos-pull.bats (REPOS_PULL_RSH): thinkcentre's ~/repos is $REPOS_PULL_FIXTURE. Runs the
+# rsync server there, as rrsync does from its root, and logs the command to $REPOS_PULL_FIXTURE.log.
+while [ $# -gt 0 ]; do case $1 in -*) shift 2 ;; *) break ;; esac; done
+shift   # the host
+printf '%s\n' "$*" >> "$REPOS_PULL_FIXTURE.log"
+[ "$1" = rsync ] || { echo "stub ssh: not rsync: $*" >&2; exit 1; }
+cd "$REPOS_PULL_FIXTURE" && exec "$@"

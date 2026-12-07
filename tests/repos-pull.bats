@@ -1,0 +1,98 @@
+#!/usr/bin/env bats
+# repos-pull (scripts/dot-local/bin/repos-pull) against a stub ssh (tests/stub/repos-pull-ssh) that runs the rsync
+# server in a temporary tree standing in for thinkcentre's ~/repos. Run from the repo root: bats tests/
+
+setup() {
+  ROOT=$(cd "$BATS_TEST_DIRNAME/.." && pwd)
+  T=$BATS_TEST_TMPDIR S=$BATS_TEST_TMPDIR/repos V=$BATS_TEST_TMPDIR/home/thinkcentre-repos
+  export HOME=$T/home XDG_CACHE_HOME=$T/home/.cache REPOS_PULL_FIXTURE=$S
+  export REPOS_PULL_RSH=$ROOT/tests/stub/repos-pull-ssh
+  mkdir -p "$HOME"
+  for f in a/AGENTS.md a/notes.txt a/UPPER.MD a/main.nix a/img.png a/docs/deep/d.md a/node_modules/p/README.md \
+      a/.git/x.md a/.github/PR.md a/.claude/settings.json a/.claude/skills/s/SKILL.md a/venv/lib/x.txt \
+      a/py/site-packages/y.txt a/.claude/worktrees/w1/README.md a/.claude/worktrees/w1/node_modules/y.md \
+      a/.claude/worktrees/w1/.claude/worktrees/nested/n.md a/.claude/worktrees/w1/docs/plan.md \
+      'b c/read me.md' d/only.nix; do
+    mkdir -p "$(dirname "$S/$f")"; echo "$f" > "$S/$f"
+  done
+  echo 'gitdir: x' > "$S/a/.claude/worktrees/w1/.git"
+  ln -s AGENTS.md "$S/a/README.md"
+  ln -s /etc/hostname "$S/a/outside.md"
+}
+
+pull() { run "$ROOT/scripts/dot-local/bin/repos-pull" once; [ "$status" -eq 0 ]; }
+tree() { (cd "$V" && find . -mindepth 1 -not -path './.obsidian*' | LC_ALL=C sort); }
+
+@test "a pass: md and txt only, the worktrees under worktrees/, no dot folders, node_modules or venvs" {
+  pull
+  [ "$(tree)" = "./repos
+./repos/a
+./repos/a/AGENTS.md
+./repos/a/README.md
+./repos/a/UPPER.MD
+./repos/a/docs
+./repos/a/docs/deep
+./repos/a/docs/deep/d.md
+./repos/a/notes.txt
+./repos/b c
+./repos/b c/read me.md
+./worktrees
+./worktrees/a
+./worktrees/a/w1
+./worktrees/a/w1/README.md
+./worktrees/a/w1/docs
+./worktrees/a/w1/docs/plan.md" ]
+}
+
+@test "a symlink inside the repos stays a link, one pointing out of them is dropped" {
+  pull
+  [ "$(readlink "$V/repos/a/README.md")" = AGENTS.md ]
+  [ "$(cat "$V/repos/a/README.md")" = a/AGENTS.md ]
+  [ ! -e "$V/repos/a/outside.md" ]
+}
+
+@test "the next pass follows edits and deletes, drops emptied folders and gone worktrees, keeps .obsidian" {
+  pull
+  mkdir -p "$V/.obsidian"; echo '{}' > "$V/.obsidian/app.json"
+  echo edited >> "$S/a/AGENTS.md"
+  rm -rf "$S/a/docs" "$S/b c" "$S/a/.claude/worktrees/w1"
+  mkdir -p "$S/a/.claude/worktrees/w2"; echo new > "$S/a/.claude/worktrees/w2/new.md"
+  pull
+  grep -q edited "$V/repos/a/AGENTS.md"
+  [ ! -e "$V/repos/a/docs" ] && [ ! -e "$V/repos/b c" ] && [ ! -e "$V/worktrees/a/w1" ]
+  [ "$(cat "$V/worktrees/a/w2/new.md")" = new ]
+  [ "$(cat "$V/.obsidian/app.json")" = '{}' ]
+  rm -rf "$S/a/.claude/worktrees/w2"
+  pull
+  [ -z "$(ls -A "$V/worktrees")" ]
+}
+
+@test "the remote side only sends: a pull, nothing pushed" {
+  pull
+  grep -q '^rsync --server --sender ' "$REPOS_PULL_FIXTURE.log"
+}
+
+@test "key: makes the key once and prints its public half" {
+  mkdir -p "$HOME/.ssh"
+  run "$ROOT/scripts/dot-local/bin/repos-pull" key
+  [ "$status" -eq 0 ] && [[ $output == ssh-ed25519\ * ]]
+  first=$output
+  run "$ROOT/scripts/dot-local/bin/repos-pull" key
+  [ "$output" = "$first" ]
+}
+
+@test "an unknown command: usage, exit 2" {
+  run "$ROOT/scripts/dot-local/bin/repos-pull" sync
+  [ "$status" -eq 2 ] && [[ $output == usage:* ]]
+}
+
+@test "the loop: says once that passes fail, and once that they work again" {
+  mkdir -p "$T/bin"; printf '#!/bin/sh\n[ -e "%s/up" ] || exit 255\nexec "%s" "$@"\n' "$T" "$REPOS_PULL_RSH" > "$T/bin/ssh"
+  chmod +x "$T/bin/ssh"
+  REPOS_PULL_RSH=$T/bin/ssh REPOS_PULL_INTERVAL=0.2 "$ROOT/scripts/dot-local/bin/repos-pull" > "$T/log" 2>&1 &
+  pid=$!
+  sleep 1.5; touch "$T/up"; sleep 1.5; kill "$pid"
+  [ "$(grep -c 'a pass failed' "$T/log")" -eq 1 ]
+  [ "$(grep -c 'passes work again' "$T/log")" -eq 1 ]
+  [ -f "$V/repos/a/AGENTS.md" ]
+}
