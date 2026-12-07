@@ -20,7 +20,7 @@ setup() {
   ln -s /etc/hostname "$S/a/outside.md"
 }
 
-pull() { run "$ROOT/scripts/dot-local/bin/repos-pull" once; [ "$status" -eq 0 ]; }
+pull() { run "$ROOT/scripts/dot-local/bin/repos-pull" once thinkcentre; [ "$status" -eq 0 ]; }
 tree() { (cd "$V" && find . -mindepth 1 -not -path './.obsidian*' | LC_ALL=C sort); }
 
 @test "a pass: md and txt only, the worktrees under worktrees/, no dot folders, node_modules or venvs" {
@@ -81,15 +81,28 @@ tree() { (cd "$V" && find . -mindepth 1 -not -path './.obsidian*' | LC_ALL=C sor
   [ "$output" = "$first" ]
 }
 
-@test "an unknown command: usage, exit 2" {
-  run "$ROOT/scripts/dot-local/bin/repos-pull" sync
-  [ "$status" -eq 2 ] && [[ $output == usage:* ]]
+@test "an unknown command, host or none: usage, exit 2, and no pass" {
+  for args in sync "once vps" "once thinkcentre vps" loop "loop vps"; do
+    run "$ROOT/scripts/dot-local/bin/repos-pull" $args
+    [ "$status" -eq 2 ] && [[ $output == usage:* ]]
+  done
+  [ ! -e "$V" ] && [ ! -e "$REPOS_PULL_FIXTURE.log" ]
+}
+
+@test "once with no host: a vault per host, each from its own address" {
+  rsh=$REPOS_PULL_RSH; mkdir -p "$T/bin"
+  printf '#!/bin/sh\necho "$*" >> "%s/hosts"\nexec "%s" "$@"\n' "$T" "$rsh" > "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+  REPOS_PULL_RSH=$T/bin/ssh run "$ROOT/scripts/dot-local/bin/repos-pull" once
+  [ "$status" -eq 0 ]
+  [ -f "$HOME/thinkcentre-repos/repos/a/AGENTS.md" ] && [ -f "$HOME/nixos-repos/repos/a/AGENTS.md" ]
+  [ -d "$HOME/.cache/repos-pull/thinkcentre/a" ] && [ -d "$HOME/.cache/repos-pull/nixos/a" ]
+  grep -q '100.64.0.7 rsync' "$T/hosts" && grep -q '100.64.0.5 rsync' "$T/hosts"
 }
 
 @test "the loop: says once that passes fail, and once that they work again" {
   mkdir -p "$T/bin"; printf '#!/bin/sh\n[ -e "%s/up" ] || exit 255\nexec "%s" "$@"\n' "$T" "$REPOS_PULL_RSH" > "$T/bin/ssh"
   chmod +x "$T/bin/ssh"
-  REPOS_PULL_RSH=$T/bin/ssh REPOS_PULL_INTERVAL=0.2 "$ROOT/scripts/dot-local/bin/repos-pull" > "$T/log" 2>&1 &
+  REPOS_PULL_RSH=$T/bin/ssh REPOS_PULL_INTERVAL=0.2 "$ROOT/scripts/dot-local/bin/repos-pull" loop thinkcentre > "$T/log" 2>&1 &
   pid=$!
   sleep 1.5; touch "$T/up"; sleep 1.5; kill "$pid"
   [ "$(grep -c 'a pass failed' "$T/log")" -eq 1 ]

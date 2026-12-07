@@ -1,0 +1,11 @@
+[Unit]
+Description=Pull %i's ~/repos markdown into ~/%i-repos (an Obsidian vault)
+
+[Service]
+ExecStart=%h/.local/bin/repos-pull loop %i
+Restart=always
+RestartSec=30
+Nice=10
+
+[Install]
+WantedBy=default.target
