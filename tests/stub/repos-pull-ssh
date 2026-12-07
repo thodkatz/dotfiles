@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
-# Stub ssh for tests/repos-pull.bats (REPOS_PULL_RSH): thinkcentre's ~/repos is $REPOS_PULL_FIXTURE. Runs the
-# rsync server there, as rrsync does from its root, and logs the command to $REPOS_PULL_FIXTURE.log.
+# Stub ssh for tests/repos-pull.bats (REPOS_PULL_RSH): the host's ~/repos is $REPOS_PULL_FIXTURE. Logs each command
+# to $REPOS_PULL_FIXTURE.log, then runs it as the host's forced command would: the rsync server there, as rrsync
+# does from its root, or the watcher, whose lines are what the test appends to $REPOS_PULL_FIXTURE.events (none
+# when $REPOS_PULL_FIXTURE.nowatch exists: a host without the watcher).
 while [ $# -gt 0 ]; do case $1 in -*) shift 2 ;; *) break ;; esac; done
 shift   # the host
 printf '%s\n' "$*" >> "$REPOS_PULL_FIXTURE.log"
-[ "$1" = rsync ] || { echo "stub ssh: not rsync: $*" >&2; exit 1; }
-cd "$REPOS_PULL_FIXTURE" && exec "$@"
+case $1 in
+  rsync) cd "$REPOS_PULL_FIXTURE" && exec "$@" ;;
+  repos-pull-watch)
+    [ ! -e "$REPOS_PULL_FIXTURE.nowatch" ] || { echo "rrsync error: SSH_ORIGINAL_COMMAND does not run rsync" >&2; exit 1; }
+    touch "$REPOS_PULL_FIXTURE.events"; echo 'Watches established.'
+    exec tail -n0 -F "$REPOS_PULL_FIXTURE.events" 2>/dev/null ;;
+  *) echo "stub ssh: unexpected command: $*" >&2; exit 1 ;;
+esac

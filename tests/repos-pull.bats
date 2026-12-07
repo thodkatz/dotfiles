@@ -148,3 +148,79 @@ tree() { (cd "$V" && find . -mindepth 1 -not -path './.obsidian*' | LC_ALL=C sor
   [ "$status" -eq 0 ] && [[ $output == ssh-ed25519\ * ]]
   [ "$(stat -c %a "$HOME/.ssh")" = 700 ]
 }
+
+# The loop in the background, its log in $T/log; stopped by teardown.
+# In a process group of its own, so teardown ends its rsyncs and ssh too.
+loop() { setsid "$ROOT/scripts/dot-local/bin/repos-pull" loop thinkcentre > "$T/log" 2>&1 & echo $! > "$T/pid"; }
+teardown() { [ ! -f "$T/pid" ] || kill -- "-$(cat "$T/pid")" 2>/dev/null || true; }
+# Waits up to $2 s for the vault's repos/a/AGENTS.md to hold $1.
+pulled() { for _ in $(seq "$(awk "BEGIN { print int(${2:-3} * 10) }")"); do grep -q "$1" "$V/repos/a/AGENTS.md" 2>/dev/null && return; sleep 0.1; done; return 1; }
+
+@test "the loop pulls on the watcher's line, not before" {
+  REPOS_PULL_SETTLE=0.2 REPOS_PULL_GAP=0 loop
+  pulled a/AGENTS.md
+  sleep 0.5; echo first >> "$S/a/AGENTS.md"
+  ! pulled first 1.5                  # no line, no pass (the full one is 5 min away)
+  echo "CLOSE_WRITE,CLOSE $S/a/AGENTS.md" >> "$S.events"
+  pulled first 2
+}
+
+@test "a burst of lines: one pass once it settles" {
+  REPOS_PULL_SETTLE=0.3 REPOS_PULL_GAP=0 loop
+  pulled a/AGENTS.md
+  sleep 0.5; echo burst >> "$S/a/AGENTS.md"
+  n=$(grep -c '^rsync' "$S.log")
+  for i in 1 2 3 4 5; do echo "CLOSE_WRITE,CLOSE x$i.md" >> "$S.events"; sleep 0.05; done
+  pulled burst 3
+  sleep 1
+  [ "$(grep -c '^rsync' "$S.log")" -eq $((n + 1)) ]
+}
+
+@test "a heartbeat pulls only once the full interval is up" {
+  REPOS_PULL_FULL=2 loop
+  pulled a/AGENTS.md
+  echo dot >> "$S/a/AGENTS.md"
+  echo . >> "$S.events"
+  ! pulled dot 1                      # 2 s not up yet
+  sleep 1; echo . >> "$S.events"
+  pulled dot 2
+}
+
+@test "passes keep their gap under a stream of changes" {
+  REPOS_PULL_SETTLE=0.1 REPOS_PULL_GAP=2 loop
+  pulled a/AGENTS.md
+  n=$(grep -c '^rsync' "$S.log")
+  for _ in $(seq 30); do echo "CLOSE_WRITE,CLOSE x.md" >> "$S.events"; sleep 0.1; done   # 3 s of changes
+  sleep 2.5
+  m=$(grep -c '^rsync' "$S.log")
+  [ $((m - n)) -ge 1 ] && [ $((m - n)) -le 2 ]
+}
+
+@test "a pull waits for the host's watches: none before \"Watches established.\"" {
+  REPOS_PULL_FIXTURE=$S
+  mkdir -p "$T/bin"
+  printf '#!/bin/sh\ncase "$*" in *repos-pull-watch*) sleep 1.5 ;; esac\nexec "%s" "$@"\n' "$REPOS_PULL_RSH" > "$T/bin/ssh"
+  chmod +x "$T/bin/ssh"
+  REPOS_PULL_RSH=$T/bin/ssh loop
+  ! pulled a/AGENTS.md 1
+  pulled a/AGENTS.md 3
+}
+
+@test "no line for the idle time: reconnects" {
+  REPOS_PULL_IDLE=1 REPOS_PULL_INTERVAL=0.2 loop
+  for _ in $(seq 40); do [ "$(grep -c '^repos-pull-watch' "$S.log" 2>/dev/null)" -ge 2 ] && break; sleep 0.1; done
+  [ "$(grep -c '^repos-pull-watch' "$S.log")" -ge 2 ]
+}
+
+@test "a host without the watcher: a pass every interval, said once, the watcher tried again after the full interval" {
+  touch "$S.nowatch"
+  REPOS_PULL_INTERVAL=0.3 REPOS_PULL_FULL=2 loop
+  pulled a/AGENTS.md
+  echo polled >> "$S/a/AGENTS.md"
+  pulled polled 2
+  [ "$(grep -c 'no watcher on the host' "$T/log")" -eq 1 ] && ! grep -q rrsync "$T/log"
+  [ "$(grep -c '^repos-pull-watch' "$S.log")" -eq 1 ]
+  rm "$S.nowatch"; sleep 2.5
+  [ "$(grep -c '^repos-pull-watch' "$S.log")" -eq 2 ]
+  grep -q "the host's watcher works again" "$T/log"
+}

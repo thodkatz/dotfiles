@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
 # repos-pull: keeps ~/<host>-repos, an Obsidian vault of the markdown and text files under a host's ~/repos, about
-# $REPOS_PULL_INTERVAL seconds behind; one per host, thinkcentre and nixos:
+# a second behind; one per host, thinkcentre and nixos:
 #   repos/<repo>/…            each checkout
 #   worktrees/<repo>/<name>/… the agents' worktrees (<repo>/.claude/worktrees there: Obsidian hides dot folders)
-# Read-only: each host lets this key run nothing but `rrsync -ro` on ~/repos (nixed, modules/repos-pull.nix).
+# Read-only: each host lets this key run nothing but `rrsync -ro` on ~/repos, or its watcher, which sends a line for
+# each change to an md or txt file or a folder there, and "." every 30 s (nixed, modules/repos-pull.nix).
 # A disposable copy, outside the laptop's backup: the originals are the hosts' and the git remotes.
 #
 #   repos-pull key           make the ssh key if missing, print its public half (it goes into nixed)
 #   repos-pull once [host…]  one pass for each host named, or for every host
-#   repos-pull loop <host>   a pass every $REPOS_PULL_INTERVAL seconds: the systemd user service repos-pull@<host>
+#   repos-pull loop <host>   a pass on each change, the systemd user service repos-pull@<host>. It follows the
+#                            host's watcher: a pass once its watches are set, then one once a burst of changes
+#                            settles ($REPOS_PULL_SETTLE s quiet, or 2 s of it, and $REPOS_PULL_GAP s after the
+#                            last pass), and every $REPOS_PULL_FULL s anyway, for a change it missed. No line for
+#                            $REPOS_PULL_IDLE s, or the watch gone: reconnect after $REPOS_PULL_INTERVAL s. A host
+#                            without the watcher: a pass every $REPOS_PULL_INTERVAL s, the watcher tried again
+#                            every $REPOS_PULL_FULL s.
 set -euo pipefail
 shopt -s nullglob
 
@@ -16,6 +23,10 @@ shopt -s nullglob
 declare -A addr=([thinkcentre]=100.64.0.7 [nixos]=100.64.0.5)
 key=${REPOS_PULL_KEY:-$HOME/.ssh/repos-pull}
 interval=${REPOS_PULL_INTERVAL:-10}
+settle=${REPOS_PULL_SETTLE:-0.5}
+gap=${REPOS_PULL_GAP:-3}
+full=${REPOS_PULL_FULL:-300}
+idle=${REPOS_PULL_IDLE:-90}
 # One ssh connection per host kept open between passes, so a pass costs no handshake; ServerAlive and rsync's
 # --timeout make a connection that died (the laptop asleep, a new network) fail the pass instead of hanging it.
 rsh=${REPOS_PULL_RSH:-ssh -i $key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
@@ -77,16 +88,60 @@ case ${1:-} in
     for h; do use "$h"; locked_pass || { echo "repos-pull: $h: the pass failed" >&2; rc=1; }; done
     exit "$rc" ;;
   loop)
-    use "${2:-}"
+    use "${2:-}"; name=$2
+    now() { local t=${EPOCHREALTIME/[.,]/}; echo $((t / 1000)); }   # milliseconds
+    ok=1 last=0 watching=1 retry_at=0
     # Says so once when passes start failing (the host or the tailnet away) and once when they work again.
-    ok=1
-    while :; do
+    pull_now() {
       if locked_pass; then
-        [ "$ok" = 1 ] || echo "repos-pull: $2: passes work again"
+        [ "$ok" = 1 ] || echo "repos-pull: $name: passes work again"
         ok=1
       else
-        [ "$ok" = 0 ] || echo "repos-pull: $2: a pass failed; retrying every ${interval}s, quietly" >&2
+        [ "$ok" = 0 ] || echo "repos-pull: $name: a pass failed; retrying, quietly" >&2
         ok=0
+      fi
+      last=$(now)
+    }
+    # After a change's line: more lines until $settle s pass without one, or for 2 s of a burst, and at least
+    # $gap s after the last pass, so a host busy writing gets a pass every few seconds, not back to back.
+    settle_then_pull() {
+      local start t rc
+      start=$(now)
+      while :; do
+        rc=0; IFS= read -r -t "$settle" line <&8 || rc=$?
+        t=$(now)
+        if [ "$rc" != 0 ] && [ "$rc" -le 128 ]; then break; fi   # the watch ended: pull now
+        if [ $((t - last)) -lt $((gap * 1000)) ]; then continue; fi
+        if [ "$rc" -gt 128 ] || [ $((t - start)) -ge 2000 ]; then break; fi
+      done
+      pull_now
+    }
+    while :; do
+      if [ "$(now)" -lt "$retry_at" ]; then pull_now; sleep "$interval"; continue; fi
+      # shellcheck disable=SC2086  # $rsh is a command line, as rsync's -e takes it
+      exec 8< <(exec $rsh "$host" repos-pull-watch 2>/dev/null)
+      watch=$! ready=0
+      while IFS= read -r -t "$idle" line <&8; do
+        case $line in
+          'Watches established.'*)
+            ready=1
+            [ "$watching" = 1 ] || echo "repos-pull: $name: the host's watcher works again"
+            watching=1
+            pull_now ;;
+          .) if [ $(($(now) - last)) -ge $((full * 1000)) ]; then pull_now; fi ;;
+          *) settle_then_pull ;;
+        esac
+      done
+      kill "$watch" 2>/dev/null || true
+      exec 8<&-
+      if [ "$ready" = 0 ]; then
+        # No watcher: the host away (its pass fails too), or none there (a host not switched yet, or inotify's
+        # limit reached there): passes every $interval s, the watcher tried again every $full s.
+        pull_now
+        if [ "$ok" = 1 ]; then
+          [ "$watching" = 0 ] || echo "repos-pull: $name: no watcher on the host; a pass every ${interval}s, the watcher tried again every ${full}s" >&2
+          watching=0 retry_at=$(($(now) + full * 1000))
+        fi
       fi
       sleep "$interval"
     done ;;

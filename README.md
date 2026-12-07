@@ -27,18 +27,19 @@ shown by dunst) when the battery drops to 20% and 10%, and a critical one at 5%,
 in resets it. The `systemd` package's `battery-notify.timer` runs it every minute:
 `systemctl --user enable --now battery-notify.timer` (needs `libnotify`).
 
-`repos-pull` keeps an Obsidian vault per host, `~/thinkcentre-repos` and `~/nixos-repos`, about 10 s behind
-that host's `~/repos`. Each holds only the markdown and text files:
+`repos-pull` keeps an Obsidian vault per host, `~/thinkcentre-repos` and `~/nixos-repos`, about a second
+behind that host's `~/repos`. Each holds only the markdown and text files:
 - `repos/<repo>` holds each checkout;
 - `worktrees/<repo>/<name>` holds the agents' worktrees. They sit under `.claude/worktrees` on the host, a dot folder
   that Obsidian hides.
 
-It is read-only: each host lets its key run nothing but `rrsync -ro` on `~/repos` (nixed's
-`modules/repos-pull.nix`). `node_modules`, Python venvs and other dot folders stay out. These are disposable copies,
+It is read-only: each host lets its key run nothing but `rrsync -ro` on `~/repos`, or a watcher there that sends a
+line for each change to an md or txt file (nixed's `modules/repos-pull.nix`). The loop pulls on those lines, and
+every 5 minutes anyway. A host whose watcher is unavailable is pulled every 10 s. `node_modules`, Python venvs and other dot folders stay out. These are disposable copies,
 outside the backup: the originals are the hosts' and the git remotes.
 Their files are read-only: an edit in Obsidian would be undone by the next pass.
 
-The `systemd` package's `repos-pull@<host>.service` runs it in a loop. Setting it up:
+The `systemd` package's `repos-pull@<host>.service` runs that loop. Setting it up:
 
 ```shell
 sudo pacman -S rsync obsidian
