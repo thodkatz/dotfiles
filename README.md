@@ -27,30 +27,37 @@ shown by dunst) when the battery drops to 20% and 10%, and a critical one at 5%,
 in resets it. The `systemd` package's `battery-notify.timer` runs it every minute:
 `systemctl --user enable --now battery-notify.timer` (needs `libnotify`).
 
-`repos-pull` keeps an Obsidian vault per host, `~/thinkcentre-repos` and `~/nixos-repos`, about a second
-behind that host's `~/repos`. Each holds only the markdown and text files:
-- `repos/<repo>` holds each checkout;
-- `worktrees/<repo>/<name>` holds the agents' worktrees. They sit under `.claude/worktrees` on the host, a dot folder
-  that Obsidian hides.
+`repos-pull` keeps `~/repos-vault`, one Obsidian vault of the markdown and text files under every `~/repos`, about
+a second behind. It has a folder per machine: `thinkcentre/`, `nixos/` and `laptop/`, this laptop's own `~/repos`.
+Each folder holds:
+- `repos/<repo>`, each checkout;
+- `worktrees/<repo>/<name>`, the agents' worktrees. They sit under `.claude/worktrees` there, a dot folder that
+  Obsidian hides.
 
-It is read-only: each host lets its key run nothing but `rrsync -ro` on `~/repos`, or a watcher there that sends a
-line for each change to an md or txt file (nixed's `modules/repos-pull.nix`). The loop pulls on those lines, and
-every 5 minutes anyway. A host whose watcher is unavailable is pulled every 10 s. `node_modules`, Python venvs and other dot folders stay out. These are disposable copies,
-outside the backup: the originals are the hosts' and the git remotes.
-Their files are read-only: an edit in Obsidian would be undone by the next pass.
+**It is read-only.**
+- Each host lets its key run nothing but `rrsync -ro` on `~/repos`, or a watcher there that sends a line for each
+  change to an md or txt file (nixed's `modules/repos-pull.nix`).
+- The laptop's own `~/repos` is read directly, with the same watcher run locally (`repos-pull watch-local`, which
+  needs `inotify-tools`).
+- The loop pulls on those lines, and every 5 minutes anyway. A machine whose watcher is unavailable is pulled every
+  10 s.
+- `node_modules`, Python venvs and other dot folders stay out.
+- These are disposable copies, outside the backup: the originals are the machines' and the git remotes.
+- Their files are read-only: an edit in Obsidian would be undone by the next pass. Edit a note in its repo.
 
-The `systemd` package's `repos-pull@<host>.service` runs that loop. Setting it up:
+The `systemd` package's `repos-pull@<host>.service` runs that loop, one per machine. The `autostart` package's
+`obsidian-repos-vault.desktop` opens the vault at login. Setting it up:
 
 ```shell
-sudo pacman -S rsync obsidian
+sudo pacman -S rsync obsidian inotify-tools
 repos-pull key        # makes ~/.ssh/repos-pull; its public half goes into nixed (both hosts switched after)
-repos-pull once       # the first pass, for every host; then, to keep them current:
-systemctl --user enable --now repos-pull@thinkcentre.service repos-pull@nixos.service
+repos-pull once       # the first pass, for every machine; then, to keep them current:
+systemctl --user enable --now repos-pull@thinkcentre.service repos-pull@nixos.service repos-pull@laptop.service
 ```
 
-Then, in Obsidian, *Open folder as vault* with each of `~/thinkcentre-repos` and `~/nixos-repos`.
-`journalctl --user -u 'repos-pull@*'` says when a host's passes start failing (the host or the tailnet away), and
-when they work again.
+Then, once, in Obsidian: *Open folder as vault* with `~/repos-vault`. Its name, `repos-vault`, is what the autostart
+entry opens. `journalctl --user -u 'repos-pull@*'` says when a machine's passes start failing (the host or the
+tailnet away), and when they work again.
 
 `~/.config/systemd/user` must be a real directory (the `mkdir -p` above), not a stow link into this repo: otherwise
 `systemctl --user enable` writes its `*.wants/` links into the checkout (they're git-ignored). To move an existing

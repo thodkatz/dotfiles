@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Obsidian: repos-vault
+Comment=Opens ~/repos-vault, the hosts' and the laptop's repos markdown kept by repos-pull (README.md)
+Exec=obsidian "obsidian://open?vault=repos-vault"
+Terminal=false
+X-GNOME-Autostart-enabled=true

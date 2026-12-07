@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# repos-pull: keeps ~/<host>-repos, an Obsidian vault of the markdown and text files under a host's ~/repos, about
-# a second behind; one per host, thinkcentre and nixos:
-#   repos/<repo>/…            each checkout
-#   worktrees/<repo>/<name>/… the agents' worktrees (<repo>/.claude/worktrees there: Obsidian hides dot folders)
+# repos-pull: keeps ~/repos-vault, one Obsidian vault of the markdown and text files under the hosts' ~/repos, about
+# a second behind, a folder per host (thinkcentre, nixos, and the laptop itself, from its own ~/repos):
+#   <host>/repos/<repo>/…            each checkout
+#   <host>/worktrees/<repo>/<name>/… the agents' worktrees (<repo>/.claude/worktrees there: Obsidian hides dot
+#                                    folders)
 # Read-only: each host lets this key run nothing but `rrsync -ro` on ~/repos, or its watcher, which sends a line for
 # each change to an md or txt file or a folder there, and "." every 30 s (nixed, modules/repos-pull.nix).
 # A disposable copy, outside the laptop's backup: the originals are the hosts' and the git remotes.
@@ -19,8 +20,10 @@
 set -euo pipefail
 shopt -s nullglob
 
-# The hosts, by tailnet address (selfhosted's AGENTS.md, docs/guides/architecture-and-recovery.md).
-declare -A addr=([thinkcentre]=100.64.0.7 [nixos]=100.64.0.5)
+# The hosts, by tailnet address (selfhosted's AGENTS.md, docs/guides/architecture-and-recovery.md); laptop is this
+# machine: its ~/repos ($REPOS_PULL_LOCAL) is read directly, and watched by `repos-pull watch-local`.
+declare -A addr=([thinkcentre]=100.64.0.7 [nixos]=100.64.0.5 [laptop]=local)
+local_root=${REPOS_PULL_LOCAL:-$HOME/repos}
 key=${REPOS_PULL_KEY:-$HOME/.ssh/repos-pull}
 interval=${REPOS_PULL_INTERVAL:-10}
 settle=${REPOS_PULL_SETTLE:-0.5}
@@ -37,8 +40,13 @@ usage() { echo "usage: repos-pull key | once [host…] | loop <host>; hosts: ${!
 # Sets host, vault and stage for the host named $1.
 use() {
   [ -n "${1:-}" ] && [ -n "${addr[$1]:-}" ] || usage
-  host=${REPOS_PULL_HOST:-theo@${addr[$1]}}
-  vault=${REPOS_PULL_VAULTS:-$HOME}/$1-repos
+  if [ "$1" = laptop ]; then
+    src=$local_root/ rsh_opt=()
+  else
+    host=${REPOS_PULL_HOST:-theo@${addr[$1]}}
+    src=$host: rsh_opt=(-e "$rsh")
+  fi
+  vault=${REPOS_PULL_VAULT:-$HOME/repos-vault}/$1
   stage=${XDG_CACHE_HOME:-$HOME/.cache}/repos-pull/$1
 }
 
@@ -52,7 +60,7 @@ pass() {
     --include='/*/.claude/' --include='/*/.claude/worktrees/' --exclude='/*/.claude/*' \
     --exclude='.*/' \
     --include='*/' --include='*.[mM][dD]' --include='*.[tT][xX][tT]' --exclude='*' \
-    -e "$rsh" "$host:" "$stage/" || return
+    "${rsh_opt[@]}" "$src" "$stage/" || return
   # The stage -> the vault, the worktrees moved out of the dot folder. Only repos/ and worktrees/ are written:
   # the vault's .obsidian/ stays Obsidian's. The files are read-only there: the next pass would undo an edit.
   # --safe-links again: a worktree is a level higher in the vault, where a relative link may point out of it.
@@ -118,8 +126,12 @@ case ${1:-} in
     }
     while :; do
       if [ "$(now)" -lt "$retry_at" ]; then pull_now; sleep "$interval"; continue; fi
-      # shellcheck disable=SC2086  # $rsh is a command line, as rsync's -e takes it
-      exec 8< <(exec $rsh "$host" repos-pull-watch 2>/dev/null)
+      if [ "$name" = laptop ]; then
+        exec 8< <(exec setsid "$0" watch-local 2>/dev/null)
+      else
+        # shellcheck disable=SC2086  # $rsh is a command line, as rsync's -e takes it
+        exec 8< <(exec $rsh "$host" repos-pull-watch 2>/dev/null)
+      fi
       watch=$! ready=0
       while IFS= read -r -t "$idle" line <&8; do
         case $line in
@@ -145,5 +157,22 @@ case ${1:-} in
       fi
       sleep "$interval"
     done ;;
+  watch-local)
+    # The laptop's own watcher, for `loop laptop`: what nixed's modules/repos-pull/command.sh does on the hosts,
+    # on $local_root. A copy, not that file: there it is the key's forced command, and the hosts' ~/repos/dotfiles
+    # is the agents' to edit. Its own process group (setsid in the loop), which the EXIT trap ends.
+    command -v inotifywait >/dev/null || { echo "repos-pull: no inotifywait (pacman -S inotify-tools)" >&2; exit 1; }
+    trap '' PIPE
+    trap 'kill 0' EXIT
+    trap exit TERM
+    dot='\.([^c/]|c[^l/]|cl[^a/]|cla[^u/]|clau[^d/]|claud[^e/]|claude[^/])[^/]*'
+    inclaude='\.claude/([^w/]|w[^o/]|wo[^r/]|wor[^k/]|work[^t/]|workt[^r/]|worktr[^e/]|worktre[^e/]|worktree[^s/]|worktrees[^/])[^/]*'
+    skip="/((node_modules|venv|site-packages|__pycache__)|$dot|$inclaude)(/|\$)"
+    inotifywait -m -r -e close_write,create,delete,moved_to,moved_from --format '%e %w%f' \
+      --fromfile <(echo "$local_root"; find "$local_root" -regextype posix-extended -regex ".*$skip" -prune -printf '@%p\n') \
+      2>&1 | grep --line-buffered -vE "$skip" |
+      grep --line-buffered -iE '^Watches established|^Q_OVERFLOW|^[A-Z_,]*ISDIR|\.(md|txt)$' &
+    while echo .; do sleep 30; done &
+    wait -n ;;
   *) usage ;;
 esac

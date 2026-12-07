@@ -4,9 +4,9 @@
 
 setup() {
   ROOT=$(cd "$BATS_TEST_DIRNAME/.." && pwd)
-  T=$BATS_TEST_TMPDIR S=$BATS_TEST_TMPDIR/repos V=$BATS_TEST_TMPDIR/home/thinkcentre-repos
+  T=$BATS_TEST_TMPDIR S=$BATS_TEST_TMPDIR/repos V=$BATS_TEST_TMPDIR/home/repos-vault/thinkcentre
   export HOME=$T/home XDG_CACHE_HOME=$T/home/.cache REPOS_PULL_FIXTURE=$S
-  export REPOS_PULL_RSH=$ROOT/tests/stub/repos-pull-ssh
+  export REPOS_PULL_RSH=$ROOT/tests/stub/repos-pull-ssh REPOS_PULL_LOCAL=$S   # the laptop's own ~/repos: the same tree
   mkdir -p "$HOME"
   for f in a/AGENTS.md a/notes.txt a/UPPER.MD a/main.nix a/img.png a/docs/deep/d.md a/node_modules/p/README.md \
       a/.git/x.md a/.github/PR.md a/.claude/settings.json a/.claude/skills/s/SKILL.md a/venv/lib/x.txt \
@@ -89,12 +89,12 @@ tree() { (cd "$V" && find . -mindepth 1 -not -path './.obsidian*' | LC_ALL=C sor
   [ ! -e "$V" ] && [ ! -e "$REPOS_PULL_FIXTURE.log" ]
 }
 
-@test "once with no host: a vault per host, each from its own address" {
+@test "once with no host: a folder per host in the one vault, each from its own address" {
   rsh=$REPOS_PULL_RSH; mkdir -p "$T/bin"
   printf '#!/bin/sh\necho "$*" >> "%s/hosts"\nexec "%s" "$@"\n' "$T" "$rsh" > "$T/bin/ssh"; chmod +x "$T/bin/ssh"
   REPOS_PULL_RSH=$T/bin/ssh run "$ROOT/scripts/dot-local/bin/repos-pull" once
   [ "$status" -eq 0 ]
-  [ -f "$HOME/thinkcentre-repos/repos/a/AGENTS.md" ] && [ -f "$HOME/nixos-repos/repos/a/AGENTS.md" ]
+  for h in thinkcentre nixos laptop; do [ -f "$HOME/repos-vault/$h/repos/a/AGENTS.md" ]; done
   [ -d "$HOME/.cache/repos-pull/thinkcentre/a" ] && [ -d "$HOME/.cache/repos-pull/nixos/a" ]
   grep -q '100.64.0.7 rsync' "$T/hosts" && grep -q '100.64.0.5 rsync' "$T/hosts"
 }
@@ -223,4 +223,24 @@ pulled() { for _ in $(seq "$(awk "BEGIN { print int(${2:-3} * 10) }")"); do grep
   rm "$S.nowatch"; sleep 2.5
   [ "$(grep -c '^repos-pull-watch' "$S.log")" -eq 2 ]
   grep -q "the host's watcher works again" "$T/log"
+}
+
+@test "laptop: its own ~/repos, read directly (no ssh), the same filter and layout" {
+  run "$ROOT/scripts/dot-local/bin/repos-pull" once laptop
+  [ "$status" -eq 0 ]
+  L=$HOME/repos-vault/laptop
+  [ -f "$L/repos/a/AGENTS.md" ] && [ -f "$L/worktrees/a/w1/README.md" ] && [ ! -e "$L/repos/a/main.nix" ]
+  [ ! -e "$L/repos/a/node_modules" ] && [ ! -e "$L/repos/a/.claude" ]
+  [ ! -e "$REPOS_PULL_FIXTURE.log" ]
+}
+
+@test "laptop's loop: follows its own watcher (needs inotifywait)" {
+  command -v inotifywait >/dev/null || skip "no inotifywait (pacman -S inotify-tools)"
+  setsid "$ROOT/scripts/dot-local/bin/repos-pull" loop laptop > "$T/log" 2>&1 & echo $! > "$T/pid"
+  L=$HOME/repos-vault/laptop
+  for _ in $(seq 50); do [ -f "$L/repos/a/AGENTS.md" ] && break; sleep 0.1; done
+  sleep 3.5; echo live >> "$S/a/AGENTS.md"
+  for _ in $(seq 30); do grep -q live "$L/repos/a/AGENTS.md" && break; sleep 0.1; done
+  grep -q live "$L/repos/a/AGENTS.md"
+  ! grep -q 'no watcher' "$T/log"
 }

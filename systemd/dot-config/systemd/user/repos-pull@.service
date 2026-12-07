@@ -1,5 +1,5 @@
 [Unit]
-Description=Pull %i's ~/repos markdown into ~/%i-repos (an Obsidian vault)
+Description=Pull %i's ~/repos markdown into ~/repos-vault/%i (an Obsidian vault)
 
 [Service]
 ExecStart=%h/.local/bin/repos-pull loop %i
