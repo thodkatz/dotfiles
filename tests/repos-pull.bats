@@ -109,3 +109,42 @@ tree() { (cd "$V" && find . -mindepth 1 -not -path './.obsidian*' | LC_ALL=C sor
   [ "$(grep -c 'passes work again' "$T/log")" -eq 1 ]
   [ -f "$V/repos/a/AGENTS.md" ]
 }
+
+@test "once: a host that fails doesn't stop the others; the exit says one failed" {
+  mkdir -p "$T/bin"
+  printf '#!/bin/sh\ncase "$*" in *100.64.0.5*) exit 255 ;; esac\nexec "%s" "$@"\n' "$REPOS_PULL_RSH" > "$T/bin/ssh"
+  chmod +x "$T/bin/ssh"
+  REPOS_PULL_RSH=$T/bin/ssh run "$ROOT/scripts/dot-local/bin/repos-pull" once nixos thinkcentre
+  [ "$status" -eq 1 ] && [[ $output == *"nixos: the pass failed"* ]]
+  [ -f "$V/repos/a/AGENTS.md" ]
+}
+
+@test "the vault's files are read-only, its folders writable; a worktree's link out of the vault is dropped" {
+  mkdir -p "$S/a/.claude/worktrees/w1/x"
+  ln -s ../../../../AGENTS.md "$S/a/.claude/worktrees/w1/x/up.md"   # safe on the host; above its worktree folder in the vault
+  pull
+  [ ! -w "$V/repos/a/AGENTS.md" ] && [ -w "$V/repos/a" ]
+  [ ! -w "$V/worktrees/a/w1/README.md" ]
+  [ ! -e "$V/worktrees/a/w1/x/up.md" ] && [ ! -L "$V/worktrees/a/w1/x/up.md" ]
+  echo more >> "$S/a/AGENTS.md"
+  pull
+  grep -q more "$V/repos/a/AGENTS.md"
+}
+
+@test "a pass waits for the host's lock" {
+  pull
+  mkdir -p "$HOME/.cache/repos-pull"
+  exec 9>"$HOME/.cache/repos-pull/thinkcentre.lock"; flock 9
+  echo more >> "$S/a/AGENTS.md"
+  "$ROOT/scripts/dot-local/bin/repos-pull" once thinkcentre & pid=$!
+  sleep 1
+  ! grep -q more "$V/repos/a/AGENTS.md"
+  flock -u 9; wait "$pid"
+  grep -q more "$V/repos/a/AGENTS.md"
+}
+
+@test "key: makes ~/.ssh if missing" {
+  run "$ROOT/scripts/dot-local/bin/repos-pull" key
+  [ "$status" -eq 0 ] && [[ $output == ssh-ed25519\ * ]]
+  [ "$(stat -c %a "$HOME/.ssh")" = 700 ]
+}

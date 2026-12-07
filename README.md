@@ -36,6 +36,7 @@ that host's `~/repos`. Each holds only the markdown and text files:
 It is read-only: each host lets its key run nothing but `rrsync -ro` on `~/repos` (nixed's
 `modules/repos-pull.nix`). `node_modules`, Python venvs and other dot folders stay out. These are disposable copies,
 outside the backup: the originals are the hosts' and the git remotes.
+Their files are read-only: an edit in Obsidian would be undone by the next pass.
 
 The `systemd` package's `repos-pull@<host>.service` runs it in a loop. Setting it up:
 

@@ -16,9 +16,11 @@ shopt -s nullglob
 declare -A addr=([thinkcentre]=100.64.0.7 [nixos]=100.64.0.5)
 key=${REPOS_PULL_KEY:-$HOME/.ssh/repos-pull}
 interval=${REPOS_PULL_INTERVAL:-10}
-# One ssh connection per host kept open between passes, so a pass costs no handshake.
+# One ssh connection per host kept open between passes, so a pass costs no handshake; ServerAlive and rsync's
+# --timeout make a connection that died (the laptop asleep, a new network) fail the pass instead of hanging it.
 rsh=${REPOS_PULL_RSH:-ssh -i $key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
--o ConnectTimeout=10 -o ControlMaster=auto -o ControlPath=${XDG_RUNTIME_DIR:-/tmp}/repos-pull-%C -o ControlPersist=120}
+-o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
+-o ControlMaster=auto -o ControlPath=${XDG_RUNTIME_DIR:-/tmp}/repos-pull-%C -o ControlPersist=120}
 
 usage() { echo "usage: repos-pull key | once [host…] | loop <host>; hosts: ${!addr[*]}" >&2; exit 2; }
 # Sets host, vault and stage for the host named $1.
@@ -34,19 +36,20 @@ pass() {
   mkdir -p "$stage" "$vault/repos" "$vault/worktrees" || return
   # The host -> the stage: md and txt only, the worktrees in, every other dot folder (Obsidian hides them),
   # node_modules and Python environments out. The first matching rule wins; -m drops the folders left empty.
-  rsync -a --delete --delete-excluded -m --safe-links \
+  rsync -a --delete --delete-excluded -m --safe-links --timeout=60 \
     --exclude=node_modules/ --exclude=venv/ --exclude=site-packages/ --exclude=__pycache__/ \
     --include='/*/.claude/' --include='/*/.claude/worktrees/' --exclude='/*/.claude/*' \
     --exclude='.*/' \
     --include='*/' --include='*.[mM][dD]' --include='*.[tT][xX][tT]' --exclude='*' \
     -e "$rsh" "$host:" "$stage/" || return
   # The stage -> the vault, the worktrees moved out of the dot folder. Only repos/ and worktrees/ are written:
-  # the vault's .obsidian/ stays Obsidian's.
-  rsync -a --delete -m --exclude='/*/.claude/' "$stage/" "$vault/repos/" || return
+  # the vault's .obsidian/ stays Obsidian's. The files are read-only there: the next pass would undo an edit.
+  # --safe-links again: a worktree is a level higher in the vault, where a relative link may point out of it.
+  rsync -a --delete -m --safe-links --chmod=F-w --exclude='/*/.claude/' "$stage/" "$vault/repos/" || return
   local wt r d
   for wt in "$stage"/*/.claude/worktrees/; do
     r=${wt%/.claude/worktrees/}; r=${r##*/}
-    rsync -a --delete "$wt" "$vault/worktrees/$r/" || return
+    rsync -a --delete --safe-links --chmod=F-w "$wt" "$vault/worktrees/$r/" || return
   done
   for d in "$vault"/worktrees/*/; do
     r=${d%/}; r=${r##*/}
@@ -54,21 +57,31 @@ pass() {
   done
 }
 
+# A pass holding the host's lock: the service and a `repos-pull once` by hand never write the same vault at once.
+locked_pass() {
+  mkdir -p "${stage%/*}" || return
+  ( flock 9 && pass ) 9>"$stage.lock"
+}
+
 case ${1:-} in
   key)
+    [ -d "${key%/*}" ] || mkdir -m 700 "${key%/*}"
     [ -f "$key" ] || ssh-keygen -q -t ed25519 -N '' -C "repos-pull@$(uname -n)" -f "$key"
     cat "$key.pub" ;;
   once)
     shift
     [ $# -gt 0 ] || set -- "${!addr[@]}"
     for h; do use "$h"; done   # every name checked before any pass
-    for h; do use "$h"; pass; done ;;
+    # A host that fails doesn't stop the others' passes.
+    rc=0
+    for h; do use "$h"; locked_pass || { echo "repos-pull: $h: the pass failed" >&2; rc=1; }; done
+    exit "$rc" ;;
   loop)
     use "${2:-}"
     # Says so once when passes start failing (the host or the tailnet away) and once when they work again.
     ok=1
     while :; do
-      if pass; then
+      if locked_pass; then
         [ "$ok" = 1 ] || echo "repos-pull: $2: passes work again"
         ok=1
       else
