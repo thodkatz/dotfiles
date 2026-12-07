@@ -244,3 +244,14 @@ pulled() { for _ in $(seq "$(awk "BEGIN { print int(${2:-3} * 10) }")"); do grep
   grep -q live "$L/repos/a/AGENTS.md"
   ! grep -q 'no watcher' "$T/log"
 }
+
+@test "a repo in a folder of repos: its worktrees under worktrees/<folder>/<repo>/, gone with them" {
+  mkdir -p "$S/g/r/.claude/worktrees/w9/docs" "$S/g/r/docs"
+  echo n > "$S/g/r/.claude/worktrees/w9/docs/n.md"; echo m > "$S/g/r/docs/m.md"
+  pull
+  [ "$(cat "$V/worktrees/g/r/w9/docs/n.md")" = n ] && [ -f "$V/repos/g/r/docs/m.md" ]
+  [ ! -e "$V/repos/g/r/.claude" ] && [ -f "$V/worktrees/a/w1/README.md" ]
+  rm -rf "$S/g/r/.claude/worktrees/w9"
+  pull
+  [ ! -e "$V/worktrees/g" ] && [ -f "$V/worktrees/a/w1/README.md" ]
+}

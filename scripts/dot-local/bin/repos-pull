@@ -53,26 +53,43 @@ use() {
 # Each step ends in `|| return`: the loop calls pass in an `if`, where set -e doesn't apply.
 pass() {
   mkdir -p "$stage" "$vault/repos" "$vault/worktrees" || return
-  # The host -> the stage: md and txt only, the worktrees in, every other dot folder (Obsidian hides them),
-  # node_modules and Python environments out. The first matching rule wins; -m drops the folders left empty.
+  # The host -> the stage: md and txt only, the worktrees in (a .claude/worktrees at any depth: a repo may sit in a
+  # folder of repos), every other dot folder (Obsidian hides them), node_modules and Python environments out. The
+  # first matching rule wins; -m drops the folders left empty.
   rsync -a --delete --delete-excluded -m --safe-links --timeout=60 \
     --exclude=node_modules/ --exclude=venv/ --exclude=site-packages/ --exclude=__pycache__/ \
-    --include='/*/.claude/' --include='/*/.claude/worktrees/' --exclude='/*/.claude/*' \
+    --include='.claude/' --include='.claude/worktrees/' --exclude='.claude/*' \
     --exclude='.*/' \
     --include='*/' --include='*.[mM][dD]' --include='*.[tT][xX][tT]' --exclude='*' \
     "${rsh_opt[@]}" "$src" "$stage/" || return
-  # The stage -> the vault, the worktrees moved out of the dot folder. Only repos/ and worktrees/ are written:
-  # the vault's .obsidian/ stays Obsidian's. The files are read-only there: the next pass would undo an edit.
-  # --safe-links again: a worktree is a level higher in the vault, where a relative link may point out of it.
-  rsync -a --delete -m --safe-links --chmod=F-w --exclude='/*/.claude/' "$stage/" "$vault/repos/" || return
-  local wt r d
-  for wt in "$stage"/*/.claude/worktrees/; do
-    r=${wt%/.claude/worktrees/}; r=${r##*/}
-    rsync -a --delete --safe-links --chmod=F-w "$wt" "$vault/worktrees/$r/" || return
-  done
-  for d in "$vault"/worktrees/*/; do
-    r=${d%/}; r=${r##*/}
-    [ -d "$stage/$r/.claude/worktrees" ] || rm -rf -- "${d%/}" || return
+  # The stage -> the vault, the worktrees moved out of the dot folder: <path>/.claude/worktrees/<name> to
+  # worktrees/<path>/<name>. Only repos/ and worktrees/ are written: the vault's .obsidian/ stays Obsidian's. The
+  # files are read-only there: the next pass would undo an edit. --safe-links again: a worktree is a level higher in
+  # the vault, where a relative link may point out of it.
+  rsync -a --delete -m --safe-links --chmod=F-w --exclude='.claude/' "$stage/" "$vault/repos/" || return
+  local wt rel
+  local -A is_repo=() on_way=()
+  while IFS= read -r -d '' wt; do
+    rel=${wt#"$stage"/}; rel=${rel%/.claude/worktrees}
+    is_repo[$rel]=1
+    while [[ $rel == */* ]]; do rel=${rel%/*}; on_way[$rel]=1; done
+    rel=${wt#"$stage"/}; rel=${rel%/.claude/worktrees}
+    mkdir -p "$vault/worktrees/$rel" || return
+    rsync -a --delete -m --safe-links --chmod=F-w --exclude='.claude/' "$wt/" "$vault/worktrees/$rel/" || return
+  done < <(find "$stage" -mindepth 2 -type d -path '*/.claude/worktrees' -prune -print0)
+  prune_worktrees "$vault/worktrees" ""
+}
+
+# Removes from the vault's worktrees/ a repo whose worktrees are all gone: keeps each folder that is a repo
+# (is_repo) or on the way to one (on_way), and nothing else.
+prune_worktrees() {
+  local c r
+  for c in "$1"/*/; do
+    c=${c%/}; r=${2:+$2/}${c##*/}
+    if [ -n "${is_repo[$r]:-}" ]; then continue
+    elif [ -n "${on_way[$r]:-}" ]; then prune_worktrees "$c" "$r" || return
+    else rm -rf -- "$c" || return
+    fi
   done
 }
 
