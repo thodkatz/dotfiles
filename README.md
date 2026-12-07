@@ -129,7 +129,7 @@ tmux                                  # then prefix I installs the plugins
 |---|---|
 | `prefix f` | sessionx: fuzzy-jump to any session or window, with preview |
 | `prefix Tab` | extrakto: pick a hash, path, URL or `#PR` from the pane's text |
-| `y` (copy mode) | tmux-yank: copy to the system clipboard |
+| `y` (copy mode) | tmux-yank: copy to the system clipboard; on a host or in a guest, to the laptop's as OSC 52, over ssh or mosh (`docs/knowledge/tmux-clipboard-osc52.md`) |
 | `prefix h/j/k/l`, `"`, `%`, `c`, `r` | as before: vi pane moves, splits and windows in the current directory, reload |
 
 tmux-resurrect saves every 15 minutes (continuum) and the laptop restores the last save when its tmux server
