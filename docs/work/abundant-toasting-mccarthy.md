@@ -3,21 +3,26 @@
 **TL;DR.** `repos-pull` becomes a two-way sync of md and txt files between each host's `~/repos` and the laptop's
 vault `~/repos-vault/<host>/`: checkouts and worktrees, edits, new files and deletions, both ways. Conflicts
 never overwrite: the host keeps its version, the laptop's goes beside it as a conflict copy. The host side gets a
-write path confined to md/txt files, outside dot folders: an rsync daemon (filter-enforced, in bwrap) as a third
-branch of the same key's forced command. Two repos: dotfiles (laptop, direct to master) and nixed (host side, a PR,
+write path confined to md/txt files, outside dot folders: a third branch of the same key's forced command,
+`rrsync -wo -munge` (in bwrap) into a fresh, empty staging folder, then a validating applier that moves each file
+into `~/repos`. Two repos: dotfiles (laptop, direct to master) and nixed (host side, a PR,
 then a switch on both hosts).
 
 **Resume here** (2026-12-08):
-- **Verified:** the user's scope (below). Probes in this guest (rsync 3.5.0): a daemon run as a forced command
-  (`rsync --config=… --server --daemon .`) with a `filter` refuses every path its rules exclude: an edit to an
-  excluded file, `.git/hooks/pre-commit`, a `.sh` file, a symlink. `--delete` removed a deleted, included file and
-  left excluded ones. Without `+ */` it refuses every folder, so no writes at all. A `P` rule acts as a plain
-  exclude in a daemon filter.
-- **Not verified:** the symlink-traversal case (a host folder that is a symlink pointing outside `~/repos`), bwrap
-  on the hosts, `--delete-missing-args` through a daemon. No real host, sshd or Obsidian was involved (a guest
-  can't reach either).
+- **Verified (build step 1, probes in this guest, rsync 3.5.0):**
+  - **Rejected: an rsync daemon rooted at `~/repos`.** Its `filter` and `refuse options` do refuse excluded
+    paths, `-p`, `-l`, `-K`, `--no-implied-dirs` and reads, and `--delete-missing-args` deletes only included
+    files. But a destination argument through a host symlink to a folder (`host::repos/a/in2/z.md`, with
+    `a/in2 -> ../b/.git`) wrote `b/.git/z.md`: the filter checks the path as given, and the receiver follows
+    the link. Nothing in rsyncd.conf stops it, and bwrap can't stop a link that stays inside `~/repos`. Implied
+    folders also replace a host symlink to a folder with a real folder.
+  - **Kept: `rrsync -wo -munge` into a fresh empty folder, in bwrap** (only that folder writable, `/nix/store`
+    read-only, `--unshare-all`): symlinks arrive munged, a destination through a link fails (nothing to
+    follow). Anything can land in the staging folder (`x.sh` did), so the applier is the boundary.
+- **Not verified:** bwrap and rrsync on the hosts (nixpkgs' rrsync, not the patched upstream copy used here),
+  sshd's forced command, Obsidian's writes. A guest can't reach a host or the laptop.
 - **Blocks:** nothing.
-- **Next:** build step 1, the riskiest: the daemon's confinement.
+- **Next:** nixed: `apply.sh` with its test, `command.sh`, the module; then dotfiles.
 
 ## Context
 
@@ -78,10 +83,9 @@ is set from S at the end.
    - **A path in a worktree that is gone from S:** not pushed, so no stray `.claude/worktrees/<name>/` is made on
      the host. V's file moves to `~/repos-vault/<host>/orphans/<rel>/<name>/…`, with a log line.
 4. **Push** in one rsync. Each outgoing file is copied (with its mtime) into an outbox in host layout,
-   `~/.cache/repos-pull/<host>/out/`. Then:
-   `rsync -rt -O --files-from=… --from0 --delete-missing-args out/ host::repos/` over the same `$rsh`. Paths
-   listed but absent from the outbox are deletions. Once it succeeds, the outbox is applied to S, so S is the host
-   as of now.
+   `~/.cache/repos-pull/<host>/out/`, and the deletions go in `out/repos-pull-deletes` (NUL-separated; no md or
+   txt name, so never a real note). Then `rsync -rt out/ host:` over the same `$rsh`. Then **re-pull** (step 2
+   again), so S is what the host really holds, whatever the applier refused or an agent changed meanwhile.
 5. **Vault update:** S → V as today, without `--chmod=F-w` (files writable), excluding the set **P**: paths
    where V differs from both B and S. These are edits made during the pass, or not yet pushed. Excluded paths are
    not overwritten or deleted. Also excluded: anything not md/txt (no `--delete-excluded`), so an image pasted
@@ -89,12 +93,12 @@ is set from S at the end.
 6. **Base:** S → B, excluding P (B keeps the old base for those paths, so the next pass still sees them as the
    laptop's changes against the right ancestor).
 
-**A push that fails** (host away, or not switched yet: rrsync answers the daemon command with a refusal) does not
-advance B or S for those paths. They stay in P, are retried next pass, and are logged once, like today's
+**A push that fails or is refused** (host away; not switched yet, when `rrsync -ro` refuses a write; a path the
+applier refuses) does not advance B for those paths: after the re-pull S still differs from V. They stay in P, are retried next pass, and are logged once, like today's
 "a pass failed".
 
 **Known race, documented:** between step 2's read and step 4's write (about a second), an agent writing the same
-file is overwritten. The daemon can't compare-and-swap. No host-side code for it: rare, and the agent's version
+file is overwritten. The push can't compare-and-swap. No host-side code for it: rare, and the agent's version
 is still in git or its context.
 
 ### The loop
@@ -110,38 +114,43 @@ The laptop folder writes with a local rsync, under the same filter, into `$REPOS
 
 ### Host side (nixed)
 
-- **`modules/repos-pull/command.sh`:** a new case for `rsync --server --daemon .`, exactly. It runs
-  `bwrap` with only `@root@` writable, `/nix/store` read-only, `--unshare-all --die-with-parent`, then
-  `rsync --config=@rsyncd@ --server --daemon .`. Pulls (rrsync `-ro`) and the watcher are unchanged.
-- **`modules/repos-pull/rsyncd.conf`** (new, `@root@` filled in):
-  - `use chroot = no`, `read only = no`, `write only = yes`, `munge symlinks = yes`;
-  - `refuse options` with perms, owner, group, devices, specials and links;
-  - `filter`: the pull's own rules — the four skipped folders out, `.claude/worktrees/` in, every other dot
-    entry out, `+ */`, md/txt in, everything else out.
-- **`modules/repos-pull.nix`:** substitutes `@rsyncd@`, `@bwrap@` and `@rsync@`, and its comments and option
-  description change from "read-only" to "md/txt both ways".
+- **`modules/repos-pull/command.sh`:** the cases on `SSH_ORIGINAL_COMMAND`:
+  - `rsync --server --sender …`: today's `rrsync -ro` on the root.
+  - `rsync --server …` (a push): a fresh `mktemp -d` staging folder, then `rrsync -wo -munge` on it inside
+    `bwrap` (only the staging folder writable, `/nix/store` read-only, `--unshare-all --die-with-parent`). Then
+    `apply.sh`, then the staging folder is removed.
+  - `repos-pull-watch`: unchanged.
+  - anything else: rrsync's refusal, as today.
+- **`modules/repos-pull/apply.sh`** (new), the boundary. It moves each regular file in the staging folder to the
+  same path under the root, and deletes each path in `repos-pull-deletes`. A path is refused (one line on
+  stderr, which ssh carries to the laptop's log) unless:
+  - it is relative, with plain components (no empty, `.` or `..`);
+  - it has no component starting with `.`, except `.claude/worktrees/<name>/…`, where `<name>` already exists;
+  - it has no `node_modules`, `venv`, `site-packages` or `__pycache__` component;
+  - its name ends in `.md` or `.txt`, any case;
+  - every folder on the way that exists is a real folder, not a symlink, and the target, if there, is a regular
+    file. A missing folder is made one level at a time.
+
+  A write is a temp file in the target's folder, then `mv -T` over it: an agent never reads half a file. A
+  delete removes a regular file only.
+- **`modules/repos-pull/apply-test.sh`** (new): plain bash, runnable in the VM, covering each refusal and each
+  allowed case (nixed has no test suite: "logic tested in isolation").
+- **`modules/repos-pull.nix`:** substitutes `@bwrap@`, `@rrsync@`, `@apply@` (and what apply needs), and its
+  comments and option description change from "read-only" to "md/txt both ways".
 - **Hosts' configuration comments:** the stale ones (`~/nixos-repos`, `~/thinkcentre-repos`, "read-only pull")
   are fixed.
-- **A dated investigation,** `docs/investigations/2026-12-08-repos-bisync.md`: the probes and their results. The
-  12-07 one gets a pointer to it.
+- **A dated investigation,** `docs/investigations/2026-12-08-repos-bisync.md`: the probes, the rejected daemon
+  and why. The 12-07 one gets a pointer to it.
 - **A `BACKLOG.md` *Next* line:** the switch on both hosts.
 - **Its own PR,** reviewed with `/code-review`, merged squashed.
 
-dotfiles' test copy of the daemon config, `tests/fixtures/repos-pull-rsyncd.conf`, carries a "change both alike"
-comment, as `watch-local` does for the watcher.
+dotfiles' stub stands in for the push branch: it receives into a staging folder with a plain `rsync --server`,
+then copies the files in and runs the deletions. It doesn't validate: the applier's own test does.
 
 ## Build steps (riskiest first)
 
-1. **The daemon's confinement,** in this guest, with the nixed config and bwrap, before any laptop code:
-   - a host folder that is a symlink to outside the root: a push to `link/x.md` must fail;
-   - a symlink pushed;
-   - `.git/config`, `x.sh`, `.envrc`, `.github/a.md`: each refused;
-   - `--delete-missing-args`: deletes an included file, refuses an excluded one;
-   - `-p` refused.
-
-   If traversal gets through, bwrap's bind (only the root mounted) has to stop it: check that too. Results go in
-   nixed's investigation.
-2. **nixed:** command.sh, rsyncd.conf, module; its check (`AGENTS.md`, *Setup*); then the PR, review and merge.
+1. **The write path's confinement:** done (see *Resume here*).
+2. **nixed:** apply.sh and its test, command.sh, the module; its check (`AGENTS.md`, *Setup*); then the PR, review and merge.
 3. **dotfiles:** `repos-pull`: base/stage layout, listing, classify, push, the P-excluded vault update, orphans,
    the vault watcher in the loop, and the laptop's local write.
 4. **dotfiles tests and the stub** (below). Then the README section, rewritten: two-way, conflicts, orphans, the
@@ -151,8 +160,7 @@ comment, as `watch-local` does for the watcher.
 
 ## Verification (the acceptance checks)
 
-**The bats suite.** `tests/stub/repos-pull-ssh` gains the daemon case: it runs the real `rsync --server --daemon`
-with the fixture config rooted at the fixture tree. Every existing test passes, except "the vault's files are
+**The bats suite.** `tests/stub/repos-pull-ssh` gains the push case (above). Every existing test passes, except "the vault's files are
 read-only", which becomes "the vault's files are writable". That is the user's change.
 
 New tests:
@@ -174,10 +182,12 @@ New tests:
     is pushed next pass.
 11. A png in the vault is neither pushed nor deleted. A symlink in the vault is not pushed. An edit through
     `README.md -> AGENTS.md` pushes `AGENTS.md`.
-12. The daemon refuses, through the stub:
-    - `.git/config`, `x.sh`, a symlink, a write through a host symlink pointing out of the root;
-    - the push's other files still land.
-13. A host that refuses writes (the stub's rrsync answer):
+12. A push the host refuses part of (the stub drops one file, as the applier would): that file stays the
+    laptop's change, retried next pass; the others land. The refusals themselves are `apply-test.sh`'s: a
+    `.git/config`, a `.sh`, a `.github/a.md`, a new `.claude/worktrees/<name>`, a path through a symlink in or
+    out of the root, a symlink target, `..`; allowed: a new file in new folders, an edit, a worktree file, a
+    delete.
+13. A host that refuses writes (not switched: the stub answers as `rrsync -ro` does):
     - the pull still works;
     - the edit stays in the vault;
     - one log line;
@@ -188,8 +198,8 @@ New tests:
 
 **The rest:**
 - `LC_ALL=C.UTF-8 /tmp/bats/bin/bats tests/` all pass. `shellcheck` is clean on the files `AGENTS.md` lists.
-- nixed's check passes.
-- **Can't be checked from a guest:** the real hosts' sshd → bwrap → daemon, and Obsidian's own writes. They are
+- nixed's check passes, and `bash modules/repos-pull/apply-test.sh` does.
+- **Can't be checked from a guest:** the real hosts' sshd → bwrap → rrsync → apply, and Obsidian's own writes. They are
   the user's after the switch:
   - edit a file in the vault and see it in `/workspace` within seconds;
   - create one in a new folder;
@@ -198,7 +208,7 @@ New tests:
 
 ## `/goal` condition
 
-repos-pull syncs md/txt both ways per this plan: the nixed PR (daemon + bwrap + config) is merged after
+repos-pull syncs md/txt both ways per this plan: the nixed PR (apply.sh + its test, the push branch in bwrap) is merged after
 `/code-review`; dotfiles' repos-pull, tests 1–16 and README are on master after `/code-review`; the full bats suite
 and shellcheck pass; this plan file is deleted in the final dotfiles commit; and the user has been told the switch
 and restart steps and what could not be verified from the guest.
