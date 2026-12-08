@@ -190,7 +190,7 @@ The guest's tmux has its own config, `tmux/dot-config/tmux/guest.conf`: the gruv
 `C-b`, and agent-methodology's `C-b u` switches a session's mode), windows from 0, the mouse on (the dashboard takes
 clicks), the host's name on a dimmed purple on the left, workmux's branch glyph drawn dim. `C-b C-s` opens workmux's
 dashboard in a popup over the window you are in; `C-b C-t` turns its sidebar, a column in every window with each
-agent's status, on and off (agent-methodology turns it on when it starts the tmux server). The tabs carry workmux's
+agent's status, on and off; it starts off. The tabs carry workmux's
 status icon, drawn as a glyph of the font: a robot (working), a speech bubble (waiting), a check (done). It, the
 branch glyph and the dashboard's icons are Nerd Font's (agent-methodology's workmux config, `nerdfont: true`), so the
 terminal you look through needs a Nerd Font, alacritty's (*Install*); the dashboard's own status icons are emoji, so
