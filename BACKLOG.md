@@ -8,14 +8,6 @@ and why it waits. The PR that fixes an item deletes its line.
 Due soon: what someone said to do next, and what waits on the user. Keep it short.
 
 <!-- - <item> — from <investigation / review / handoff>; <waits on the user: what> | <due: why soon>. -->
-- repos-pull's notes going back, live (README *repos-pull*):
-  - first: nixed's switch on nixos and thinkcentre, then on the laptop `git pull` and
-    `systemctl --user restart 'repos-pull@*'`;
-  - then: a note written in the vault shows in a guest's `/workspace` within seconds; an edit to an agents' doc is
-    refused by Obsidian; `journalctl --user -u 'repos-pull@*'` stays quiet.
-
-  The hosts' sshd → bwrap → nixpkgs' rrsync → apply.sh chain was only run in a guest, with upstream rrsync — from
-  the 2026-12-08 session (nixed's `docs/investigations/2026-12-08-repos-bisync.md`); waits on the user.
 - fleet's window per guest (layout E), the check of agent-methodology's step 5 slice 6: on the laptop and on nixos,
   the branch, the laptop's one-time link cleanup (`README.md`, *Update and run*), then `fleet doctor` and `fleet`
   (`fleet --local` on nixos): each guest's window attaches its `agents` session — from PR #16; waits on the user.
