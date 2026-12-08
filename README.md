@@ -42,11 +42,12 @@ and `laptop/`, this laptop's own `~/repos`. Each folder holds:
   `<name>.laptop-conflict-<time>.md`, a note of yours.
 - **A note you create** (an `.md` or `.txt` file anywhere in `repos/` or in a worktree) is sent to the machine,
   where agents read it in `/workspace`. It stays yours: edits and deletion in Obsidian follow it there.
-- **Names agents or tools act on are refused:**
+- **The hosts refuse names that change what agents or tools do,** a guard against a note so named by mistake:
   - `CLAUDE.md`, `AGENTS.md`, `SKILL.md`, `GEMINI.md`, `requirements*.txt`, `CMakeLists.txt` and the like;
   - anything in a folder named `skills`, `commands`, `agents` or `hooks`.
 
-  Such a note stays in the vault, and the log says the machine refused it.
+  Such a note stays in the vault, and the log says the machine refused it. The laptop's own `~/repos` takes
+  them: it's yours.
 - **You and an agent both changed one of your notes since the last pass:** the machine's version stays, and yours
   is saved beside it as `<name>.laptop-conflict-<time>.md`, on both sides. The service's log says so.
 - **The machine decides what's yours.** Its applier (nixed's `modules/repos-pull/apply.sh`):
@@ -60,6 +61,9 @@ and `laptop/`, this laptop's own `~/repos`. Each folder holds:
 - **A note lands in a git checkout as an untracked file.** An agent working there may commit it, or clean it away
   (it then lands in `orphans/`).
 - Images, symlinks and other files you add in the vault stay on the laptop.
+- **The key** (`~/.ssh/repos-pull`) has no passphrase, so the service can use it unattended. Each host takes it
+  only from the laptop's tailnet address (`100.64.0.1`, nixed's `reposPull.from`), so a copy of it is useless
+  elsewhere. If that address ever changes, update the option there.
 - **Each host's key runs nothing but:**
   - `rrsync -ro` on `~/repos`;
   - a push into an empty folder, which the applier then moves in: md or txt only, no dot folder (except an

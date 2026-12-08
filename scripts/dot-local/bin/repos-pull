@@ -5,7 +5,8 @@
 #   <host>/repos/<repo>/…             each checkout
 #   <host>/worktrees/<repo>/<name>/…  the agents' worktrees (<repo>/.claude/worktrees there: Obsidian hides dot
 #                                     folders)
-#   <host>/orphans/<repo>/<name>/…    a note written here in a worktree the host has since removed
+#   <host>/orphans/…                  a note of the user's whose place on the host is gone (an agent deleted it,
+#                                     or removed its worktree), at its path under repos/ or worktrees/
 # The host's files (the agents' docs) are read-only here: an edit or a deletion of one is undone by the next pass, a
 # forced edit kept as a new note beside it. A note made here (an md or txt file, in repos/ or in a worktree) goes to
 # the host and stays the user's: edited or deleted here, so it is there. When both sides changed one of those notes
@@ -67,14 +68,16 @@ say() { echo "repos-pull: $name: $*" >&2; }
 
 # The host -> the stage: md and txt only, the worktrees in (a .claude/worktrees at any depth: a repo may sit in a
 # folder of repos), every other dot folder (Obsidian hides them), node_modules and Python environments out. The first
-# matching rule wins; -m drops the folders left empty (a worktree's .git file keeps its folder, which tells a worktree
-# that has no md file left from one removed). --modify-window=-1: mtimes compared to the nanosecond, not
-# the second, so an edit of the same size in the same second as the last pull (a note's two saves, ours pushed
-# and the next) isn't skipped.
+# matching rule wins; -m drops the folders left empty. A worktree's .git (the file, or a clone's folder's HEAD alone)
+# keeps its folder, which tells a worktree that has no md file left from one removed. --modify-window=-1: mtimes
+# compared to the nanosecond, not the second, so an edit of the same size in the same second as the last pull (a
+# note's two saves, ours pushed and the next) isn't skipped.
 pull() {
   rsync -a --delete --delete-excluded -m --safe-links --timeout=60 --modify-window=-1 \
     --exclude=node_modules/ --exclude=venv/ --exclude=site-packages/ --exclude=__pycache__/ \
-    --include='.claude/' --include='.claude/worktrees/' --include='.claude/worktrees/*/.git' --exclude='.claude/*' \
+    --include='.claude/' --include='.claude/worktrees/' \
+    --include='.claude/worktrees/*/.git/' --include='.claude/worktrees/*/.git/HEAD' \
+    --exclude='.claude/worktrees/*/.git/*' --include='.claude/worktrees/*/.git' --exclude='.claude/*' \
     --exclude='.*/' \
     --include='*/' --include='*.[mM][dD]' --include='*.[tT][xX][tT]' --exclude='*' \
     "${rsh_opt[@]}" "$src" "$stage/"
@@ -202,10 +205,12 @@ take_host() {
   fi
   to_base "$1"
 }
-# conflict <path> <why>: the vault's version goes beside it, a new note, here and on the host.
+# conflict <path> <why>: the vault's version goes beside it, a new note, here and on the host. Exit 3, and nothing
+# done, if it was saved since the listing: the next pass decides again, with that version.
 conflict() {
   local from c t i=1
   vpath "$1"; from=$vp
+  stat_of "$vp"; [ "$st" = "${Vs[$1]-}" ] || return 3
   t=$(date +%Y%m%d-%H%M%S)
   c=${1%.*}.laptop-conflict-$t.${1##*.}
   while vpath "$c"; [ -n "${all[$c]:-}" ] || [ -e "$vp" ]; do i=$((i + 1)); c=${1%.*}.laptop-conflict-$t-$i.${1##*.}; done
@@ -233,6 +238,9 @@ classify() {
   if [[ $v == L* || $b == L* || $s == L* ]]; then
     # A symlink: the host's, followed; one made in the vault, left alone (never sent).
     [ -n "$b" ] || [ -n "$s" ] || return 0
+    if [ -n "$v" ] && [[ $v != L* ]] && [ -n "${own[$p]:-}" ] && ! same "$v" "$b" "$vp" "$base/$p"; then
+      conflict "$p" "changed here, a symlink on the host" || { [ $? = 3 ] && return 0; return 1; }
+    fi
     if ! same "$v" "$s" "$vp" "$stage/$p"; then to_vault "$p"; elif [ "$b" != "$s" ]; then to_base "$p"; fi
     return
   fi
@@ -262,7 +270,7 @@ classify() {
   if [ -z "${own[$p]:-}" ] && { [ -n "$b" ] || [ -n "$s" ]; }; then
     # Not the user's: the vault follows the host, an edit here kept as a new note.
     if [ $lc = 1 ] && [ -n "$v" ] && ! same "$v" "$s" "$vp" "$stage/$p"; then
-      conflict "$p" "a file of the host's, read-only here, was changed here: undone" || return
+      conflict "$p" "a file of the host's, read-only here, was changed here: undone" || { [ $? = 3 ] && return 0; return 1; }
       take_host "$p" || return
     elif same "$v" "$s" "$vp" "$stage/$p"; then
       to_base "$p"; chmod a-w -- "$vp" 2>/dev/null || true
@@ -282,7 +290,7 @@ classify() {
   elif same "$v" "$s" "$vp" "$stage/$p"; then
     to_base "$p"; [ -z "$v" ] || touch -h -r "$stage/$p" -- "$vp"; [ -n "$s" ] || unset 'own[$p]'
   elif [ -n "$v" ]; then
-    conflict "$p" "changed here and on the host" || return
+    conflict "$p" "changed here and on the host" || { [ $? = 3 ] && return 0; return 1; }
     # Never agreed (the host made a file there too), or deleted there: not the user's any more.
     [ -n "$b" ] && [ -n "$s" ] || unset 'own[$p]'
     take_host "$p" || return
@@ -319,20 +327,52 @@ push() {
     while IFS= read -r p; do say "push: $p"; done < "$work/err"
     cp "$work/err" "$stage.pusherr"
   fi
+  landed || return
   return 1
 }
-# The laptop's own ~/repos: written here, as nixed's apply.sh does on the hosts: never through a symlink.
-local_apply() {
-  local p d tmp rc=0
+# After a push that failed somewhere: the pushed paths read back from the host, and the base takes those that
+# landed, so the user's next edit of one isn't a conflict with their own. Nothing read (the host away): nothing
+# taken; the next pass sends them again.
+landed() {
+  local p chk=$work/check
+  rm -rf -- "$chk" && mkdir -p -- "$chk" || return
+  cat -- "$work/push" "$work/pushd" > "$work/sent" 2>/dev/null
+  [ -s "$work/sent" ] || return 0
+  rsync -a --ignore-missing-args --files-from="$work/sent" --from0 "${rsh_opt[@]}" "$src" "$chk/" \
+    > /dev/null 2>&1 || return 0
+  if [ -s "$work/push" ]; then
+    while IFS= read -r -d '' p; do
+      if ! { [ -f "$chk/$p" ] && cmp -s -- "$chk/$p" "$out/$p"; }; then continue; fi
+      if [[ $p == */* ]]; then mkdir -p -- "$base/${p%/*}" || return; fi
+      cp -p -- "$out/$p" "$base/$p" || return
+    done < "$work/push"
+  fi
   if [ -s "$work/pushd" ]; then
     while IFS= read -r -d '' p; do
-      if local_safe "$p"; then [ ! -f "$local_root/$p" ] || rm -f -- "$local_root/$p"
-      else echo "$p: refused: through a symlink" >&2; rc=1; fi
+      [ ! -e "$chk/$p" ] && [ ! -L "$chk/$p" ] || continue
+      rm -f -- "$base/$p"; rmdir_up "$base" "$p"; unset 'own[$p]'
+    done < "$work/pushd"
+  fi
+}
+# The laptop's own ~/repos: written here, as nixed's apply.sh does on the hosts: never through a symlink, and only
+# over what the base says is there (an edit made there since, by hand or by an agent, is refused: a conflict on the
+# next pass). The names the hosts refuse are this machine's user's to write.
+local_apply() {
+  local p d tmp sum now rc=0
+  local -A want=()
+  while IFS= read -r -d '' p && IFS= read -r -d '' sum; do want[$p]=$sum; done < "$out/repos-pull-expect"
+  if [ -s "$work/pushd" ]; then
+    while IFS= read -r -d '' p; do
+      if ! local_safe "$p"; then echo "$p: refused: through a symlink" >&2; rc=1
+      elif [ ! -e "$local_root/$p" ] && [ ! -L "$local_root/$p" ]; then :   # gone already
+      elif ! local_expected "$p"; then echo "$p: refused: changed since" >&2; rc=1
+      else rm -f -- "$local_root/$p"; fi
     done < "$work/pushd"
   fi
   [ -s "$work/push" ] || return "$rc"
   while IFS= read -r -d '' p; do
     local_safe "$p" || { echo "$p: refused: through a symlink" >&2; rc=1; continue; }
+    local_expected "$p" || { echo "$p: refused: changed since" >&2; rc=1; continue; }
     if [[ $p == */* ]]; then d=$local_root/${p%/*}; else d=$local_root; fi
     if ! { mkdir -p -- "$d" && tmp=$(mktemp "$d/.repos-pull.XXXXXX"); }; then rc=1; continue; fi
     if ! { cp -p -- "$out/$p" "$tmp" && chmod 644 -- "$tmp" && mv -fT -- "$tmp" "$local_root/$p"; }; then
@@ -340,6 +380,14 @@ local_apply() {
     fi
   done < "$work/push"
   return "$rc"
+}
+local_expected() {
+  now=-
+  if [ -e "$local_root/$1" ] || [ -L "$local_root/$1" ]; then
+    [ -f "$local_root/$1" ] && [ ! -L "$local_root/$1" ] || return 1
+    now=$(sha256sum < "$local_root/$1") || return 1; now=${now%% *}
+  fi
+  [ "$now" = "${want[$1]-}" ]
 }
 local_safe() {
   local at=$local_root rest=$1
@@ -362,7 +410,7 @@ apply_vault() {
     if [[ $p == */.claude/worktrees/* ]]; then a=${p%%/.claude/worktrees/*}/.claude/worktrees; else a=; fi
     if [ -z "${Ss[$p]-}" ]; then
       rm -f -- "$vp" || return
-      if [ -n "$a" ]; then rmdir_up "$vault/worktrees" "${a%/.claude/worktrees}/${p#"$a"/}"; else rmdir_up "$vault/repos" "$p"; fi
+      vsplit "$p"; rmdir_up "$vtop" "$vrest"
       continue
     fi
     k=${area[/$a]-}
@@ -432,6 +480,11 @@ pass() {
   while IFS= read -r -d '' p; do wts[$p]=1; done < <(worktrees "$stage"; worktrees "$base")
   [ -d "$base" ] || seed || return
   if [ -f "$ownf" ]; then while IFS= read -r -d '' p; do own[$p]=1; done < "$ownf"; fi
+  # The worktrees of the user's notes are looked at in the vault too, gone from the stage and the base or not.
+  for p in "${!own[@]}"; do
+    [[ $p == */.claude/worktrees/*/* ]] || continue
+    v=${p#*/.claude/worktrees/}; wts[${p%%/.claude/worktrees/*}/.claude/worktrees/${v%%/*}]=1
+  done
   list_tree "$base" Bs; list_tree "$stage" Ss; list_vault Vs
   for p in "${!Vs[@]}" "${!Bs[@]}" "${!Ss[@]}"; do all[$p]=1; done
   for p in "${!all[@]}"; do

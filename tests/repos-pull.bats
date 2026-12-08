@@ -490,3 +490,60 @@ owns() { tr '\0' '\n' < "$XDG_STATE_HOME/repos-pull/thinkcentre/own" | grep -qxF
   for _ in $(seq 30); do [ -f "$S/a/live.md" ] && break; sleep 0.1; done
   [ "$(cat "$S/a/live.md")" = live ]
 }
+
+@test "a push failing on one note: the others that landed are agreed, the user's next edit is no conflict" {
+  pull; note a/plan.md v1; pull
+  echo a/r1.md > "$S.refuse"; note a/plan.md v2; note a/r1.md r1
+  once
+  [ "$status" -eq 1 ] && [ "$(cat "$S/a/plan.md")" = v2 ]
+  note a/plan.md v3
+  rm "$S.refuse"
+  pull
+  [ "$(cat "$S/a/plan.md")" = v3 ] && [ "$(cat "$S/a/r1.md")" = r1 ]
+  [ -z "$(find "$S" "$V" -name '*laptop-conflict*')" ]
+}
+
+@test "laptop: an edit made in its own ~/repos since the last pass is not overwritten, a conflict instead" {
+  run "$ROOT/scripts/dot-local/bin/repos-pull" once laptop
+  L=$HOME/repos-vault/laptop
+  echo v1 > "$L/repos/a/mine.md"
+  run "$ROOT/scripts/dot-local/bin/repos-pull" once laptop
+  [ "$(cat "$S/a/mine.md")" = v1 ]
+  echo byhand > "$S/a/mine.md"; echo vault > "$L/repos/a/mine.md"
+  run "$ROOT/scripts/dot-local/bin/repos-pull" once laptop
+  [ "$(cat "$S/a/mine.md")" = byhand ] && [ "$(cat "$L/repos/a/mine.md")" = byhand ]
+  c=("$S"/a/mine.laptop-conflict-*.md)
+  [ "${#c[@]}" -eq 1 ] && [ "$(cat "${c[0]}")" = vault ]
+}
+
+@test "a note in a clone-style worktree (a .git folder) without md files: sent, not orphaned; .git not pulled" {
+  mkdir -p "$S/a/.claude/worktrees/w3/.git/objects/ab"
+  echo 'ref: refs/heads/x' > "$S/a/.claude/worktrees/w3/.git/HEAD"; echo o > "$S/a/.claude/worktrees/w3/.git/objects/ab/o.md"
+  pull
+  [ -f "$HOME/.cache/repos-pull/thinkcentre/a/.claude/worktrees/w3/.git/HEAD" ]
+  [ ! -e "$HOME/.cache/repos-pull/thinkcentre/a/.claude/worktrees/w3/.git/objects" ]
+  mkdir -p "$V/worktrees/a/w3"; echo n > "$V/worktrees/a/w3/n.md"
+  pull
+  [ "$(cat "$S/a/.claude/worktrees/w3/n.md")" = n ] && [ ! -e "$V/orphans" ]
+}
+
+@test "the user's edited note replaced by a symlink on the host: the edit kept as a conflict copy" {
+  pull; note a/plan.md v1; pull
+  note a/plan.md edited
+  rm "$S/a/plan.md"; ln -s AGENTS.md "$S/a/plan.md"
+  once
+  [ "$status" -eq 0 ] && [[ $output == *"a/plan.md: changed here, a symlink on the host"* ]]
+  [ -L "$V/repos/a/plan.md" ]
+  c=("$S"/a/plan.laptop-conflict-*.md)
+  [ "${#c[@]}" -eq 1 ] && [ "$(cat "${c[0]}")" = edited ]
+}
+
+@test "a note in a worktree removed before its push landed (in neither the stage nor the base): orphaned" {
+  mkdir -p "$S/a/.claude/worktrees/w5"; echo 'gitdir: x' > "$S/a/.claude/worktrees/w5/.git"   # no md file in it
+  pull
+  touch "$S.nowrite"; mkdir -p "$V/worktrees/a/w5"; echo wn > "$V/worktrees/a/w5/new.md"
+  once; [ "$status" -eq 1 ]
+  rm "$S.nowrite"; rm -rf "$S/a/.claude/worktrees/w5"
+  once
+  [ "$status" -eq 0 ] && [ "$(cat "$V/orphans/a/w5/new.md")" = wn ] && ! owns a/.claude/worktrees/w5/new.md
+}
