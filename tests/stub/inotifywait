@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Stub inotifywait for tests/repos-pull.bats (put first on PATH by a test): the vault's watcher's events are the
+# lines the test appends to $REPOS_PULL_FIXTURE.vault-events. Its arguments are ignored.
+exec tail -n0 -F "$REPOS_PULL_FIXTURE.vault-events" 2>/dev/null

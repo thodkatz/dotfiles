@@ -1,19 +1,29 @@
 #!/usr/bin/env bash
 # repos-pull: keeps ~/repos-vault, one Obsidian vault of the markdown and text files under the hosts' ~/repos, about
-# a second behind, a folder per host (thinkcentre, nixos, and the laptop itself, from its own ~/repos):
-#   <host>/repos/<repo>/…            each checkout
-#   <host>/worktrees/<repo>/<name>/… the agents' worktrees (<repo>/.claude/worktrees there: Obsidian hides dot
-#                                    folders)
-# Read-only: each host lets this key run nothing but `rrsync -ro` on ~/repos, or its watcher, which sends a line for
-# each change to an md or txt file or a folder there, and "." every 30 s (nixed, modules/repos-pull.nix).
-# A disposable copy, outside the laptop's backup: the originals are the hosts' and the git remotes.
+# a second behind, a folder per host (thinkcentre, nixos, and the laptop itself, from its own ~/repos), and sends
+# back the notes written in it:
+#   <host>/repos/<repo>/…             each checkout
+#   <host>/worktrees/<repo>/<name>/…  the agents' worktrees (<repo>/.claude/worktrees there: Obsidian hides dot
+#                                     folders)
+#   <host>/orphans/<repo>/<name>/…    a note written here in a worktree the host has since removed
+# The host's files (the agents' docs) are read-only here: an edit or a deletion of one is undone by the next pass, a
+# forced edit kept as a new note beside it. A note made here (an md or txt file, in repos/ or in a worktree) goes to
+# the host and stays the user's: edited or deleted here, so it is there. When both sides changed one of those notes
+# since the last pass, the host's stays, and this side's goes beside it, on both sides, as
+# <name>.laptop-conflict-<time>.<ext>. A pass compares the vault and the host with what they last agreed on: the
+# base, ~/.local/state/repos-pull/<host> (base/, and own, the user's notes).
+# Each host lets this key run nothing but `rrsync -ro` on ~/repos, a push its applier checks (a new note, or a change
+# to one it made: never an agents' file), or its watcher, which sends a line for each change to an md or txt file or
+# a folder there, and "." every 30 s (nixed, modules/repos-pull.nix).
+# The vault is outside the laptop's backup: the originals are the hosts' and the git remotes.
 #
 #   repos-pull key           make the ssh key if missing, print its public half (it goes into nixed)
 #   repos-pull once [host…]  one pass for each host named, or for every host
-#   repos-pull loop <host>   a pass on each change, the systemd user service repos-pull@<host>. It follows the
-#                            host's watcher: a pass once its watches are set, then one once a burst of changes
-#                            settles ($REPOS_PULL_SETTLE s quiet, or 2 s of it, and $REPOS_PULL_GAP s after the
-#                            last pass), and every $REPOS_PULL_FULL s anyway, for a change it missed. No line for
+#   repos-pull loop <host>   a pass on each change, there or in the vault, the systemd user service
+#                            repos-pull@<host>. It follows the host's watcher and the vault's (watch-vault): a pass
+#                            once the host's watches are set, then one once a burst of changes settles
+#                            ($REPOS_PULL_SETTLE s quiet, or 2 s of it, and $REPOS_PULL_GAP s after the last pass),
+#                            and every $REPOS_PULL_FULL s anyway, for a change it missed. No line for
 #                            $REPOS_PULL_IDLE s, or the watch gone: reconnect after $REPOS_PULL_INTERVAL s. A host
 #                            without the watcher: a pass every $REPOS_PULL_INTERVAL s, the watcher tried again
 #                            every $REPOS_PULL_FULL s.
@@ -21,10 +31,11 @@ set -euo pipefail
 shopt -s nullglob
 
 # The hosts, by tailnet address (selfhosted's AGENTS.md, docs/guides/architecture-and-recovery.md); laptop is this
-# machine: its ~/repos ($REPOS_PULL_LOCAL) is read directly, and watched by `repos-pull watch-local`.
+# machine: its ~/repos ($REPOS_PULL_LOCAL) is read and written directly, and watched by `repos-pull watch-local`.
 declare -A addr=([thinkcentre]=100.64.0.7 [nixos]=100.64.0.5 [laptop]=local)
 local_root=${REPOS_PULL_LOCAL:-$HOME/repos}
 key=${REPOS_PULL_KEY:-$HOME/.ssh/repos-pull}
+state=${XDG_STATE_HOME:-$HOME/.local/state}/repos-pull
 interval=${REPOS_PULL_INTERVAL:-10}
 settle=${REPOS_PULL_SETTLE:-0.5}
 gap=${REPOS_PULL_GAP:-3}
@@ -37,60 +48,337 @@ rsh=${REPOS_PULL_RSH:-ssh -i $key -o IdentitiesOnly=yes -o BatchMode=yes -o Stri
 -o ControlMaster=auto -o ControlPath=${XDG_RUNTIME_DIR:-/tmp}/repos-pull-%C -o ControlPersist=120}
 
 usage() { echo "usage: repos-pull key | once [host…] | loop <host>; hosts: ${!addr[*]}" >&2; exit 2; }
-# Sets host, vault and stage for the host named $1.
+# Sets name, host, vault, stage and the rest for the host named $1.
 use() {
   [ -n "${1:-}" ] && [ -n "${addr[$1]:-}" ] || usage
+  name=$1
   if [ "$1" = laptop ]; then
-    src=$local_root/ rsh_opt=()
+    src=$local_root/ rsh_opt=() host=
   else
     host=${REPOS_PULL_HOST:-theo@${addr[$1]}}
     src=$host: rsh_opt=(-e "$rsh")
   fi
   vault=${REPOS_PULL_VAULT:-$HOME/repos-vault}/$1
-  stage=${XDG_CACHE_HOME:-$HOME/.cache}/repos-pull/$1
+  stage=${XDG_CACHE_HOME:-$HOME/.cache}/repos-pull/$1   # the host as last pulled
+  out=$stage.out work=$stage.work                       # this pass's push; its lists
+  base=$state/$1/base ownf=$state/$1/own
 }
+say() { echo "repos-pull: $name: $*" >&2; }
 
-# Each step ends in `|| return`: the loop calls pass in an `if`, where set -e doesn't apply.
-pass() {
-  mkdir -p "$stage" "$vault/repos" "$vault/worktrees" || return
-  # The host -> the stage: md and txt only, the worktrees in (a .claude/worktrees at any depth: a repo may sit in a
-  # folder of repos), every other dot folder (Obsidian hides them), node_modules and Python environments out. The
-  # first matching rule wins; -m drops the folders left empty.
-  rsync -a --delete --delete-excluded -m --safe-links --timeout=60 \
+# The host -> the stage: md and txt only, the worktrees in (a .claude/worktrees at any depth: a repo may sit in a
+# folder of repos), every other dot folder (Obsidian hides them), node_modules and Python environments out. The first
+# matching rule wins; -m drops the folders left empty. --modify-window=-1: mtimes compared to the nanosecond, not
+# the second, so an edit of the same size in the same second as the last pull (a note's two saves, ours pushed
+# and the next) isn't skipped.
+pull() {
+  rsync -a --delete --delete-excluded -m --safe-links --timeout=60 --modify-window=-1 \
     --exclude=node_modules/ --exclude=venv/ --exclude=site-packages/ --exclude=__pycache__/ \
     --include='.claude/' --include='.claude/worktrees/' --exclude='.claude/*' \
     --exclude='.*/' \
     --include='*/' --include='*.[mM][dD]' --include='*.[tT][xX][tT]' --exclude='*' \
-    "${rsh_opt[@]}" "$src" "$stage/" || return
-  # The stage -> the vault, the worktrees moved out of the dot folder: <path>/.claude/worktrees/<name> to
-  # worktrees/<path>/<name>. Only repos/ and worktrees/ are written: the vault's .obsidian/ stays Obsidian's. The
-  # files are read-only there: the next pass would undo an edit. --safe-links again: a worktree is a level higher in
-  # the vault, where a relative link may point out of it.
-  rsync -a --delete -m --safe-links --chmod=F-w --exclude='.claude/' "$stage/" "$vault/repos/" || return
-  local wt rel
-  local -A is_repo=() on_way=()
-  while IFS= read -r -d '' wt; do
-    rel=${wt#"$stage"/}; rel=${rel%/.claude/worktrees}
-    is_repo[$rel]=1
-    while [[ $rel == */* ]]; do rel=${rel%/*}; on_way[$rel]=1; done
-    rel=${wt#"$stage"/}; rel=${rel%/.claude/worktrees}
-    mkdir -p "$vault/worktrees/$rel" || return
-    rsync -a --delete -m --safe-links --chmod=F-w --exclude='.claude/' "$wt/" "$vault/worktrees/$rel/" || return
-  done < <(find "$stage" -mindepth 2 -type d -path '*/.claude/worktrees' -prune -print0)
-  prune_worktrees "$vault/worktrees" ""
+    "${rsh_opt[@]}" "$src" "$stage/"
 }
 
-# Removes from the vault's worktrees/ a repo whose worktrees are all gone: keeps each folder that is a repo
-# (is_repo) or on the way to one (on_way), and nothing else.
-prune_worktrees() {
-  local c r
-  for c in "$1"/*/; do
-    c=${c%/}; r=${2:+$2/}${c##*/}
-    if [ -n "${is_repo[$r]:-}" ]; then continue
-    elif [ -n "${on_way[$r]:-}" ]; then prune_worktrees "$c" "$r" || return
-    else rm -rf -- "$c" || return
-    fi
+# In the current folder, the md and txt files and their symlinks that the vault shows, no dot entry: "size mtime
+# path\0", or "L mtime path\0" for a symlink (the host's: the vault follows them).
+find_files() {
+  find . -mindepth 1 -name '.*' -prune -o \( -type f -o -type l \) \( -iname '*.md' -o -iname '*.txt' \) \
+    \( -type l -printf 'L %T@ %P\0' -o -printf '%s %T@ %P\0' \)
+}
+# A tree's worktrees, in the host's layout: <rel>/.claude/worktrees/<name>\0. One nested in a worktree is that
+# worktree's own, and not shown.
+worktrees() {
+  local wt n
+  [ -d "$1" ] || return 0
+  while IFS= read -r -d '' wt; do
+    while IFS= read -r -d '' n; do printf '%s/%s\0' "$wt" "$n"; done \
+      < <(cd "$1/$wt" && find . -mindepth 1 -maxdepth 1 -type d ! -name '.*' -printf '%P\0')
+  done < <(cd "$1" && find . -mindepth 2 -type d -path '*/.claude/worktrees' -prune -printf '%P\0')
+}
+# read_list <array> <prefix>: find_files' records into array[<prefix><path>]="size mtime".
+read_list() {
+  local -n into=$1
+  local rec s t
+  while IFS= read -r -d '' rec; do
+    s=${rec%% *}; rec=${rec#* }; t=${rec%% *}
+    # shellcheck disable=SC2034  # a nameref: the caller's array
+    into[$2${rec#* }]="$s $t"
   done
+}
+# list_tree <tree> <array>: what a tree in the host's layout (the stage, the base) shows the vault.
+list_tree() {
+  local wt
+  [ -d "$1" ] || return 0
+  read_list "$2" "" < <(cd "$1" && find_files)
+  while IFS= read -r -d '' wt; do read_list "$2" "$wt/" < <(cd "$1/$wt" && find_files); done < <(worktrees "$1")
+}
+# list_vault <array>: the vault, in the host's layout, for the worktrees in wts.
+list_vault() {
+  local wt
+  read_list "$1" "" < <(cd "$vault/repos" && find_files)
+  for wt in "${!wts[@]}"; do
+    vpath "$wt/-"
+    if [ -d "${vp%/-}" ]; then read_list "$1" "$wt/" < <(cd "${vp%/-}" && find_files); fi
+  done
+}
+# vpath <host path>: sets vp, its place in the vault.
+vpath() {
+  if [[ $1 == */.claude/worktrees/* ]]; then
+    local x=${1%%/.claude/worktrees/*}
+    vp=$vault/worktrees/$x/${1#"$x"/.claude/worktrees/}
+  else
+    vp=$vault/repos/$1
+  fi
+}
+# stat_of <file>: sets st, its listing entry now (empty: none).
+stat_of() {
+  st=
+  if [ -L "$1" ]; then st=$(find "$1" -maxdepth 0 -printf 'L %T@')
+  elif [ -f "$1" ]; then st=$(find "$1" -maxdepth 0 -printf '%s %T@'); fi
+}
+# same <entry a> <entry b> <file a> <file b>: whether they hold the same: both absent, or the same content (a
+# symlink, the same target).
+same() {
+  [ "$1" = "$2" ] && return 0
+  [ -n "$1" ] && [ -n "$2" ] || return 1
+  if [[ $1 == L* || $2 == L* ]]; then
+    [[ $1 == L* && $2 == L* ]] && [ "$(readlink -- "$3")" = "$(readlink -- "$4")" ]
+  else
+    cmp -s -- "$3" "$4"
+  fi
+}
+# rmdir_up <top> <path>: removes <path>'s folders under <top> that are left empty.
+rmdir_up() {
+  local d=$2
+  while [[ $d == */* ]]; do d=${d%/*}; rmdir -- "$1/$d" 2>/dev/null || return 0; done
+}
+
+# What a pass does with a path ($p; v, b, s its vault, base and stage entries; vp its vault path):
+# to_vault: the vault takes the stage's (checked again just before: an edit made since stays, for the next pass),
+# the base too. to_base: the base alone (the vault has it already). push_write, push_delete: the host takes the
+# vault's.
+to_vault() { hv[$1]=${Vs[$1]-}; }
+to_base() { printf '%s\0' "$1" >> "$work/base"; }
+push_write() {
+  vpath "$1"
+  if [[ $1 == */* ]]; then mkdir -p -- "$out/${1%/*}" || return; fi
+  cp -p -- "$vp" "$out/$1" && printf '%s\0' "$1" >> "$work/push" || return
+  own[$1]=1   # claimed now: the next pass sees it agreed if it landed, and sends it again if not
+}
+push_delete() { printf '%s\0' "$1" >> "$work/pushd"; }
+# conflict <path> <why>: the vault's version goes beside it, a new note, here and on the host.
+conflict() {
+  local from c t i=1
+  vpath "$1"; from=$vp
+  t=$(date +%Y%m%d-%H%M%S)
+  c=${1%.*}.laptop-conflict-$t.${1##*.}
+  while vpath "$c"; [ -n "${all[$c]:-}" ] || [ -e "$vp" ]; do i=$((i + 1)); c=${1%.*}.laptop-conflict-$t-$i.${1##*.}; done
+  mkdir -p -- "${vp%/*}" && cp -p -- "$from" "$vp" && chmod u+w -- "$vp" || return
+  push_write "$c" || return
+  say "$1: $2; yours is ${c##*/}"
+  vpath "$1"
+}
+# orphan <path>: a note in a worktree the host removed: it goes to orphans/, the host never gets it.
+orphan() {
+  local x=${1%%/.claude/worktrees/*} w o
+  w=${1#"$x"/.claude/worktrees/}; o=$vault/orphans/$x/$w
+  vpath "$1"
+  mkdir -p -- "${o%/*}" && mv -- "$vp" "$o" || return
+  rmdir_up "$vault/worktrees" "$x/$w"
+  say "$1: its worktree is gone from the host; your note is in ${o#"$vault"/}"
+}
+
+# One file, three-way. Not the user's (an agents' file, or one new on the host): the vault follows the host. The
+# user's (listed in own, or new in the vault): whichever side changed it wins; both: a conflict.
+classify() {
+  local p=$1 lc=0 hc=0 x w
+  vpath "$p"
+  if [[ $v == L* || $b == L* || $s == L* ]]; then
+    if ! same "$v" "$s" "$vp" "$stage/$p"; then to_vault "$p"; elif [ "$b" != "$s" ]; then to_base "$p"; fi
+    return
+  fi
+  same "$v" "$b" "$vp" "$base/$p" || lc=1
+  same "$s" "$b" "$stage/$p" "$base/$p" || hc=1
+  if [ $lc = 0 ] && [ $hc = 0 ]; then
+    # The same content, other mtimes (a checkout, a touch): aligned to the host's, so no cmp next time.
+    if [ -n "$v" ] && [ -n "$b" ] && [ -n "$s" ]; then
+      [ "$v" = "$s" ] || touch -h -r "$stage/$p" -- "$vp"
+      [ "$b" = "$s" ] || touch -h -r "$stage/$p" -- "$base/$p"
+    fi
+    return
+  fi
+  if [[ $p == */.claude/worktrees/* ]]; then
+    x=${p%%/.claude/worktrees/*}; w=${p#"$x"/.claude/worktrees/}
+    if [ ! -d "$stage/$x/.claude/worktrees/${w%%/*}" ]; then
+      if [ $lc = 1 ] && [ -n "$v" ]; then orphan "$p" || return; [ -z "$b" ] || to_base "$p"; else to_vault "$p"; fi
+      unset 'own[$p]'
+      return
+    fi
+  fi
+  if [ -z "${own[$p]:-}" ] && { [ -n "$b" ] || [ -n "$s" ]; }; then
+    # Not the user's: the vault follows the host, an edit here kept as a new note.
+    if [ $lc = 1 ] && [ -n "$v" ] && ! same "$v" "$s" "$vp" "$stage/$p"; then
+      conflict "$p" "a file of the host's, read-only here, was changed here: undone" || return
+    elif [ $lc = 1 ] && [ -z "$v" ] && [ -n "$s" ]; then
+      say "$p: a file of the host's, read-only here, was deleted here: it is back"
+    fi
+    if same "$v" "$s" "$vp" "$stage/$p"; then to_base "$p"; chmod a-w -- "$vp" 2>/dev/null || true; else to_vault "$p"; fi
+  elif [ $hc = 0 ]; then
+    if [ -n "$v" ]; then push_write "$p" || return; else push_delete "$p"; fi
+  elif [ $lc = 0 ]; then
+    to_vault "$p"; [ -n "$s" ] || unset 'own[$p]'
+  elif same "$v" "$s" "$vp" "$stage/$p"; then
+    to_base "$p"; [ -z "$v" ] || touch -h -r "$stage/$p" -- "$vp"; [ -n "$s" ] || unset 'own[$p]'
+  elif [ -n "$v" ]; then
+    conflict "$p" "changed here and on the host" || return
+    to_vault "$p"
+    # Never agreed (the host made a file there too), or deleted there: not the user's any more.
+    [ -n "$b" ] && [ -n "$s" ] || unset 'own[$p]'
+  else
+    say "$p: deleted here, changed on the host: the host's is back"
+    to_vault "$p"
+  fi
+}
+
+# The push: the notes in $out, the deletions listed. Exit 0: all landed, and the base takes them; otherwise the
+# next pass sees what landed as agreed, and sends the rest again. Its errors are said when they change.
+push() {
+  local rc=0 p
+  [ -s "$work/push" ] || [ -s "$work/pushd" ] || { rm -f "$stage.pusherr"; return 0; }
+  cp "$work/push" "$work/send" 2>/dev/null || : > "$work/send"
+  if [ -s "$work/pushd" ]; then cp "$work/pushd" "$out/repos-pull-deletes"; printf 'repos-pull-deletes\0' >> "$work/send"; fi
+  if [ "$name" = laptop ]; then
+    local_apply 2> "$work/err" || rc=1
+  else
+    rsync -rt --timeout=60 --files-from="$work/send" --from0 "${rsh_opt[@]}" "$out/" "$host:" > /dev/null \
+      2> "$work/err" || rc=1
+  fi
+  if [ "$rc" = 0 ]; then
+    rm -f "$stage.pusherr"
+    if [ -s "$work/push" ]; then rsync -aI --files-from="$work/push" --from0 "$out/" "$base/" || return; fi
+    if [ -s "$work/pushd" ]; then
+      while IFS= read -r -d '' p; do rm -f -- "$base/$p"; rmdir_up "$base" "$p"; unset 'own[$p]'; done < "$work/pushd"
+    fi
+    return 0
+  fi
+  if ! cmp -s "$work/err" "$stage.pusherr"; then
+    [ -s "$work/err" ] || echo "the push failed" > "$work/err"
+    while IFS= read -r p; do say "push: $p"; done < "$work/err"
+    cp "$work/err" "$stage.pusherr"
+  fi
+  return 1
+}
+# The laptop's own ~/repos: written here, as nixed's apply.sh does on the hosts: never through a symlink.
+local_apply() {
+  local p d tmp rc=0
+  if [ -s "$work/pushd" ]; then
+    while IFS= read -r -d '' p; do
+      if local_safe "$p"; then [ ! -f "$local_root/$p" ] || rm -f -- "$local_root/$p"
+      else echo "$p: refused: through a symlink" >&2; rc=1; fi
+    done < "$work/pushd"
+  fi
+  [ -s "$work/push" ] || return "$rc"
+  while IFS= read -r -d '' p; do
+    local_safe "$p" || { echo "$p: refused: through a symlink" >&2; rc=1; continue; }
+    if [[ $p == */* ]]; then d=$local_root/${p%/*}; else d=$local_root; fi
+    if ! { mkdir -p -- "$d" && tmp=$(mktemp "$d/.repos-pull.XXXXXX"); }; then rc=1; continue; fi
+    if ! { cp -p -- "$out/$p" "$tmp" && chmod 644 -- "$tmp" && mv -fT -- "$tmp" "$local_root/$p"; }; then
+      rm -f -- "$tmp"; rc=1
+    fi
+  done < "$work/push"
+  return "$rc"
+}
+local_safe() {
+  local at=$local_root rest=$1
+  while [[ $rest == */* ]]; do at=$at/${rest%%/*}; rest=${rest#*/}; [ ! -L "$at" ] || return 1; done
+  [ ! -L "$at/$rest" ]
+}
+
+# The vault takes the stage's for each path in hv still as listed (a save since is left for the next pass): one
+# rsync per area (repos/, and each worktree root) for the paths there, an rm for the paths gone, and the folders that
+# leaves empty go. The host's files read-only, the user's notes writable. The base takes the same paths.
+apply_vault() {
+  local p a k
+  local -A area=()
+  local -a srcs=() dsts=()
+  for p in "${!hv[@]}"; do
+    vpath "$p"
+    if [ -n "${hv[$p]}" ]; then stat_of "$vp"; [ "$st" = "${hv[$p]}" ] || continue
+    elif [ -e "$vp" ] || [ -L "$vp" ]; then continue; fi
+    to_base "$p"
+    if [[ $p == */.claude/worktrees/* ]]; then a=${p%%/.claude/worktrees/*}/.claude/worktrees; else a=; fi
+    if [ -z "${Ss[$p]-}" ]; then
+      rm -f -- "$vp" || return
+      if [ -n "$a" ]; then rmdir_up "$vault/worktrees" "${a%/.claude/worktrees}/${p#"$a"/}"; else rmdir_up "$vault/repos" "$p"; fi
+      continue
+    fi
+    k=${area[/$a]-}
+    if [ -z "$k" ]; then
+      k=${#srcs[@]}; area[/$a]=$k; srcs+=("$stage${a:+/$a}")
+      if [ -n "$a" ]; then dsts+=("$vault/worktrees/${a%/.claude/worktrees}"); else dsts+=("$vault/repos"); fi
+    fi
+    printf '%s\0' "${p#"$a"/}" >> "$work/h.$k"
+  done
+  for k in "${!srcs[@]}"; do
+    mkdir -p -- "${dsts[$k]}" &&
+      rsync -aI --safe-links --chmod=F-w --files-from="$work/h.$k" --from0 "${srcs[$k]}/" "${dsts[$k]}/" || return
+  done
+  for p in "${!hv[@]}"; do
+    [ -z "${own[$p]:-}" ] || { vpath "$p"; [ ! -f "$vp" ] || [ -L "$vp" ] || chmod u+w -- "$vp"; }
+  done
+}
+apply_base() {
+  local p
+  [ -s "$work/base" ] || return 0
+  : > "$work/base.there"
+  while IFS= read -r -d '' p; do
+    if [ -e "$stage/$p" ] || [ -L "$stage/$p" ]; then printf '%s\0' "$p" >> "$work/base.there"
+    else rm -f -- "$base/$p" && rmdir_up "$base" "$p" || return; fi
+  done < "$work/base"
+  [ ! -s "$work/base.there" ] || rsync -aI --files-from="$work/base.there" --from0 "$stage/" "$base/"
+}
+
+# The first pass (no base): the base is the vault's read-only files and its links, what the last read-only pass
+# left, so an upgrade sends nothing. A writable file there is a note: sent, as a new one.
+seed() {
+  local wt new=$base.new
+  rm -rf -- "$new" && mkdir -p -- "$new" || return
+  find_ro() {
+    find . -mindepth 1 -name '.*' -prune -o \( -type l -o -type f ! -perm -u+w \) \( -iname '*.md' -o -iname '*.txt' \) \
+      -printf '%P\0'
+  }
+  (cd "$vault/repos" && find_ro) > "$work/seed" &&
+    rsync -a --files-from="$work/seed" --from0 "$vault/repos/" "$new/" || return
+  for wt in "${!wts[@]}"; do
+    vpath "$wt/-"; [ -d "${vp%/-}" ] || continue
+    mkdir -p -- "$new/$wt" && (cd "${vp%/-}" && find_ro) > "$work/seed" &&
+      rsync -a --files-from="$work/seed" --from0 "${vp%/-}/" "$new/$wt/" || return
+  done
+  mv -T -- "$new" "$base"
+}
+
+# Each step ends in `|| return`: the loop calls pass in an `if`, where set -e doesn't apply.
+pass() {
+  mkdir -p -- "$stage" "$vault/repos" "$vault/worktrees" "${base%/*}" || return
+  pull || return
+  rm -rf -- "$out" "$work" && mkdir -p -- "$out" "$work" || return
+  local p v b s rc=0
+  local -A wts=() own=() Vs=() Bs=() Ss=() hv=() all=()
+  while IFS= read -r -d '' p; do wts[$p]=1; done < <(worktrees "$stage"; worktrees "$base")
+  [ -d "$base" ] || seed || return
+  if [ -f "$ownf" ]; then while IFS= read -r -d '' p; do own[$p]=1; done < "$ownf"; fi
+  list_tree "$base" Bs; list_tree "$stage" Ss; list_vault Vs
+  for p in "${!Vs[@]}" "${!Bs[@]}" "${!Ss[@]}"; do all[$p]=1; done
+  for p in "${!all[@]}"; do
+    v=${Vs[$p]-} b=${Bs[$p]-} s=${Ss[$p]-}
+    [ "$v" = "$b" ] && [ "$b" = "$s" ] && continue
+    classify "$p" || return
+  done
+  push || rc=1
+  apply_vault || return
+  apply_base || return
+  for p in "${!own[@]}"; do printf '%s\0' "$p"; done > "$ownf.new" && mv -fT -- "$ownf.new" "$ownf" || return
+  return "$rc"
 }
 
 # A pass holding the host's lock: the service and a `repos-pull once` by hand never write the same vault at once.
@@ -113,7 +401,7 @@ case ${1:-} in
     for h; do use "$h"; locked_pass || { echo "repos-pull: $h: the pass failed" >&2; rc=1; }; done
     exit "$rc" ;;
   loop)
-    use "${2:-}"; name=$2
+    use "${2:-}"
     now() { local t=${EPOCHREALTIME/[.,]/}; echo $((t / 1000)); }   # milliseconds
     ok=1 last=0 watching=1 retry_at=0
     # Says so once when passes start failing (the host or the tailnet away) and once when they work again.
@@ -141,14 +429,26 @@ case ${1:-} in
       done
       pull_now
     }
-    while :; do
-      if [ "$(now)" -lt "$retry_at" ]; then pull_now; sleep "$interval"; continue; fi
+    # The lines the loop waits on: the host's watcher's, and the vault's (watch-vault), each in a process group of
+    # its own. The host's ends the stream; a TERM (a reconnect) ends both. The external kill: bash's own, given
+    # -<pid> of a child it started that has since called setsid, answers "No such process" for a group that
+    # exists (bash 5.3; dotfiles' docs/knowledge/bash-kill-setsid-group.md).
+    watch_stream() {
+      local hw vw
+      trap 'env kill -TERM -- "-$vw" "-$hw" 2>/dev/null; exit' TERM
+      setsid "$0" watch-vault "$name" 2>/dev/null & vw=$!
       if [ "$name" = laptop ]; then
-        exec 8< <(exec setsid "$0" watch-local 2>/dev/null)
+        setsid "$0" watch-local 2>/dev/null & hw=$!
       else
         # shellcheck disable=SC2086  # $rsh is a command line, as rsync's -e takes it
-        exec 8< <(exec $rsh "$host" repos-pull-watch 2>/dev/null)
+        setsid $rsh "$host" repos-pull-watch 2>/dev/null & hw=$!
       fi
+      wait "$hw"
+      env kill -TERM -- "-$vw" 2>/dev/null
+    }
+    while :; do
+      if [ "$(now)" -lt "$retry_at" ]; then pull_now; sleep "$interval"; continue; fi
+      exec 8< <(watch_stream)
       watch=$! ready=0
       while IFS= read -r -t "$idle" line <&8; do
         case $line in
@@ -174,6 +474,20 @@ case ${1:-} in
       fi
       sleep "$interval"
     done ;;
+  watch-vault)
+    # The vault's watcher, for the loop: a line for each change to an md or txt file or a folder in the host's
+    # folder (not "Watches established.", which is the host's watcher's). Its own process group (setsid in the
+    # loop), which the EXIT trap ends. Without inotifywait: nothing, and the vault is read on each pass anyway.
+    use "${2:-}"
+    command -v inotifywait >/dev/null || exit 0
+    mkdir -p "$vault/repos" "$vault/worktrees"
+    trap '' PIPE
+    trap 'kill 0' EXIT
+    trap exit TERM
+    inotifywait -m -r -e close_write,create,delete,moved_to,moved_from --format '%e %w%f' \
+      "$vault/repos" "$vault/worktrees" 2>/dev/null |
+      grep --line-buffered -iE '^[A-Z_,]*ISDIR|\.(md|txt)$' &
+    wait -n ;;
   watch-local)
     # The laptop's own watcher, for `loop laptop`: what nixed's modules/repos-pull/command.sh does on the hosts,
     # on $local_root. A copy, not that file: there it is the key's forced command, and the hosts' ~/repos/dotfiles

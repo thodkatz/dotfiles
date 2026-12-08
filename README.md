@@ -28,22 +28,40 @@ in resets it. The `systemd` package's `battery-notify.timer` runs it every minut
 `systemctl --user enable --now battery-notify.timer` (needs `libnotify`).
 
 `repos-pull` keeps `~/repos-vault`, one Obsidian vault of the markdown and text files under every `~/repos`, about
-a second behind. It has a folder per machine: `thinkcentre/`, `nixos/` and `laptop/`, this laptop's own `~/repos`.
-Each folder holds:
+a second behind, and sends back the notes you write in it. It has a folder per machine: `thinkcentre/`, `nixos/`
+and `laptop/`, this laptop's own `~/repos`. Each folder holds:
 - `repos/<repo>`, each checkout;
 - `worktrees/<repo>/<name>`, the agents' worktrees. They sit under `.claude/worktrees` there, a dot folder that
-  Obsidian hides.
+  Obsidian hides;
+- `orphans/`, if ever needed: a note you wrote in a worktree that the host removed before it got the note.
 
-**It is read-only.**
-- Each host lets its key run nothing but `rrsync -ro` on `~/repos`, or a watcher there that sends a line for each
-  change to an md or txt file (nixed's `modules/repos-pull.nix`).
-- The laptop's own `~/repos` is read directly, with the same watcher run locally (`repos-pull watch-local`, which
-  needs `inotify-tools`).
-- The loop pulls on those lines, and every 5 minutes anyway. A machine whose watcher is unavailable is pulled every
-  10 s.
+**The agents' files are read-only; your notes go to the machine.**
+- Every file that came from the machine is read-only in the vault (Obsidian won't save an edit). An edit forced
+  anyway, or a deletion, is undone by the next pass. A forced edit is kept beside the file as
+  `<name>.laptop-conflict-<time>.md`, a note of yours.
+- **A note you create** (an `.md` or `.txt` file anywhere in `repos/` or in a worktree) is sent to the machine,
+  where agents read it in `/workspace`. It stays yours: edits and deletion in Obsidian follow it there.
+- **You and an agent both changed one of your notes since the last pass:** the machine's version stays, and yours
+  is saved beside it as `<name>.laptop-conflict-<time>.md`, on both sides. The service's log says so.
+- **The machine decides what's yours.** Its applier (nixed's `modules/repos-pull/apply.sh`) creates a note only
+  where there is no file, keeps a list of what it created (`~/.local/state/repos-pull/owned`, outside `~/repos`),
+  and changes or deletes only those.
+  - The laptop keeps its own list, and what both sides last agreed on, in `~/.local/state/repos-pull/<machine>`.
+  - Delete that folder and the next pass starts over from the vault's read-only files, sending nothing.
+- **A note lands in a git checkout as an untracked file.** An agent working there may commit it, or clean it
+  away. A note named `CLAUDE.md` or `AGENTS.md`, in a folder that has none, is one agents will follow.
+- Images and other files you add in the vault stay on the laptop.
+- **Each host's key runs nothing but:**
+  - `rrsync -ro` on `~/repos`;
+  - a push into an empty folder, which the applier then moves in: md or txt only, no dot folder (except an
+    existing worktree's), never through a symlink;
+  - a watcher that sends a line for each change to an md or txt file (nixed's `modules/repos-pull.nix`).
+- The laptop's own `~/repos` is read and written directly, with the same watcher run locally (`repos-pull
+  watch-local`, which needs `inotify-tools`).
+- The loop passes on those lines, on changes in the vault (`repos-pull watch-vault`), and every 5 minutes anyway. A
+  machine whose watcher is unavailable is passed every 10 s.
 - `node_modules`, Python venvs and other dot folders stay out.
-- These are disposable copies, outside the backup: the originals are the machines' and the git remotes.
-- Their files are read-only: an edit in Obsidian would be undone by the next pass. Edit a note in its repo.
+- The vault is outside the backup: the originals are the machines' and the git remotes.
 
 The `systemd` package's `repos-pull@<host>.service` runs that loop, one per machine. The `autostart` package's
 `obsidian-repos-vault.desktop` opens the vault at login. Setting it up:
@@ -56,8 +74,15 @@ systemctl --user enable --now repos-pull@thinkcentre.service repos-pull@nixos.se
 ```
 
 Then, once, in Obsidian: *Open folder as vault* with `~/repos-vault`. Its name, `repos-vault`, is what the autostart
-entry opens. `journalctl --user -u 'repos-pull@*'` says when a machine's passes start failing (the host or the
-tailnet away), and when they work again.
+entry opens. `journalctl --user -u 'repos-pull@*'` says:
+- when a machine's passes start failing (the host or the tailnet away), and when they work again;
+- a conflict, or an orphaned note;
+- a push the host refused. A host not yet switched to nixed's write path answers `sending to read-only server is
+  not allowed`; your notes wait in the vault and go once it is.
+
+**Upgrading from the read-only vault:** switch both hosts to nixed's write path first. Then, on the laptop,
+`git pull` and `systemctl --user restart 'repos-pull@*'`. The first pass takes the vault as it is (read-only
+files), sends nothing, and from then on a new file in the vault is a note.
 
 `~/.config/systemd/user` must be a real directory (the `mkdir -p` above), not a stow link into this repo: otherwise
 `systemctl --user enable` writes its `*.wants/` links into the checkout (they're git-ignored). To move an existing

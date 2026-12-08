@@ -1,16 +1,46 @@
 #!/usr/bin/env bash
 # Stub ssh for tests/repos-pull.bats (REPOS_PULL_RSH): the host's ~/repos is $REPOS_PULL_FIXTURE. Logs each command
-# to $REPOS_PULL_FIXTURE.log, then runs it as the host's forced command would: the rsync server there, as rrsync
-# does from its root, or the watcher, whose lines are what the test appends to $REPOS_PULL_FIXTURE.events (none
-# when $REPOS_PULL_FIXTURE.nowatch exists: a host without the watcher).
+# to $REPOS_PULL_FIXTURE.log, then runs it as the host's forced command would:
+#   - a pull: the rsync server there, as rrsync -ro does from its root;
+#   - a push: the rsync server into a fresh folder, then what nixed's apply.sh does, roughly: the deletions in
+#     repos-pull-deletes, then each file copied in; a new file, or one this made before (listed in
+#     $REPOS_PULL_FIXTURE.owned), never another. A path named in $REPOS_PULL_FIXTURE.refuse is refused, as the
+#     applier refuses one; $REPOS_PULL_FIXTURE.nowrite makes it answer as a host not switched yet (rrsync -ro);
+#     $REPOS_PULL_ON_PUSH, if set, is run first (a test's edit in the vault during a pass). The path checks
+#     themselves are nixed's apply-test.sh's;
+#   - the watcher, whose lines are what the test appends to $REPOS_PULL_FIXTURE.events (none when
+#     $REPOS_PULL_FIXTURE.nowatch exists: a host without the watcher).
+F=$REPOS_PULL_FIXTURE
 while [ $# -gt 0 ]; do case $1 in -*) shift 2 ;; *) break ;; esac; done
 shift   # the host
-printf '%s\n' "$*" >> "$REPOS_PULL_FIXTURE.log"
-case $1 in
-  rsync) cd "$REPOS_PULL_FIXTURE" && exec "$@" ;;
-  repos-pull-watch)
-    [ ! -e "$REPOS_PULL_FIXTURE.nowatch" ] || { echo "rrsync error: SSH_ORIGINAL_COMMAND does not run rsync" >&2; exit 1; }
-    touch "$REPOS_PULL_FIXTURE.events"; echo 'Watches established.'
-    exec tail -n0 -F "$REPOS_PULL_FIXTURE.events" 2>/dev/null ;;
+printf '%s\n' "$*" >> "$F.log"
+case "$1 $2 $3" in
+  'rsync --server --sender') cd "$F" && exec "$@" ;;
+  'rsync --server '*)
+    [ ! -e "$F.nowrite" ] || { echo "rrsync error: sending to read-only server is not allowed" >&2; exit 1; }
+    [ -z "${REPOS_PULL_ON_PUSH:-}" ] || sh -c "$REPOS_PULL_ON_PUSH"
+    st=$(mktemp -d); trap 'rm -rf "$st"' EXIT
+    (cd "$st" && "$@") || exit
+    rc=0
+    owned() { [ -f "$F.owned" ] && grep -qxF -- "$1" "$F.owned"; }
+    refused() { [ -f "$F.refuse" ] && grep -qxF -- "$1" "$F.refuse"; }
+    if [ -f "$st/repos-pull-deletes" ]; then
+      while IFS= read -r -d '' p; do
+        [ -e "$F/$p" ] || continue
+        if owned "$p" && ! refused "$p"; then rm -f "$F/$p"; else echo "repos-pull apply: $p: delete refused" >&2; rc=1; fi
+      done < "$st/repos-pull-deletes"
+    fi
+    while IFS= read -r -d '' p; do
+      p=${p#./}
+      [ "$p" != repos-pull-deletes ] || continue
+      if refused "$p" || { [ -e "$F/$p" ] && ! owned "$p"; }; then echo "repos-pull apply: $p: refused" >&2; rc=1; continue; fi
+      if ! { mkdir -p "$(dirname "$F/$p")" && cp -p "$st/$p" "$F/$p" && chmod 644 "$F/$p"; }; then rc=1; continue; fi
+      owned "$p" || echo "$p" >> "$F.owned"
+    done < <(cd "$st" && find . -type f -print0)
+    exit "$rc" ;;
+  'repos-pull-watch  ')
+    [ ! -e "$F.nowatch" ] || { echo "rrsync error: SSH_ORIGINAL_COMMAND does not run rsync" >&2; exit 1; }
+    touch "$F.events"; echo 'Watches established.'
+    exec tail -n0 -F "$F.events" 2>/dev/null ;;
   *) echo "stub ssh: unexpected command: $*" >&2; exit 1 ;;
 esac

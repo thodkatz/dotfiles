@@ -19,15 +19,23 @@ Two repos:
   - `rrsync -wo -munge` into a fresh folder in bwrap confines the receiver. The applier decides what lands.
   - Probed: `rsync --delete` over a folder that still holds an excluded file exits 0 (`cannot delete non-empty
     directory`), and anchored `--exclude-from --from0` paths need wildcard escaping.
-- **Built, on nixed branch `repos-bisync` (`e323cde`, not pushed):** `apply.sh`, `apply-test.sh`, `command.sh`'s
-  push branch, the module, and the investigation. The check and the applier's test pass, and the rendered
-  `command.sh` was run end to end.
-  - **To change for the scope below:** the manifest of the laptop's files (create, or change an owned file,
-    only).
+- **Built, on nixed branch `repos-bisync` (pushed, `35fde8f`):**
+  - `apply.sh` with its ownership list, `apply-test.sh`, `command.sh`'s push branch, the module, and the
+    investigation;
+  - the check and the applier's test pass.
+- **Built, in dotfiles' worktree `repos-notes` (not committed yet):**
+  - `repos-pull` (three-way, ownership, `watch-vault`), the stub and tests 1–16, the README, the BACKLOG lines,
+    `docs/knowledge/bash-kill-setsid-group.md`;
+  - `tests/repos-pull.bats` passes 38/38;
+  - the real client ran end to end against the rendered `command.sh` (rrsync in bwrap, `apply.sh`), all steps as
+    designed.
+- **Two fixes found by the tests:**
+  - the listed-path rsyncs need `-I`: rsync's quick check is whole seconds;
+  - the loop kills its watchers' groups with `env kill`: bash's builtin missed one.
 - **Not verified:** bwrap and nixpkgs' rrsync under sshd on a host, and Obsidian's writes. A guest can't reach a
   host or the laptop.
 - **Blocks:** nothing.
-- **Next:** the applier's ownership manifest and its tests; then dotfiles' `repos-pull`.
+- **Next:** the full bats suite and shellcheck; `/code-review` of both changes; nixed PR and merge; dotfiles commit to master.
 
 ## Context
 

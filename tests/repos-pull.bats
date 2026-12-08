@@ -5,7 +5,7 @@
 setup() {
   ROOT=$(cd "$BATS_TEST_DIRNAME/.." && pwd)
   T=$BATS_TEST_TMPDIR S=$BATS_TEST_TMPDIR/repos V=$BATS_TEST_TMPDIR/home/repos-vault/thinkcentre
-  export HOME=$T/home XDG_CACHE_HOME=$T/home/.cache REPOS_PULL_FIXTURE=$S
+  export HOME=$T/home XDG_CACHE_HOME=$T/home/.cache XDG_STATE_HOME=$T/home/.local/state REPOS_PULL_FIXTURE=$S
   export REPOS_PULL_RSH=$ROOT/tests/stub/repos-pull-ssh REPOS_PULL_LOCAL=$S   # the laptop's own ~/repos: the same tree
   mkdir -p "$HOME"
   for f in a/AGENTS.md a/notes.txt a/UPPER.MD a/main.nix a/img.png a/docs/deep/d.md a/node_modules/p/README.md \
@@ -254,4 +254,184 @@ pulled() { for _ in $(seq "$(awk "BEGIN { print int(${2:-3} * 10) }")"); do grep
   rm -rf "$S/g/r/.claude/worktrees/w9"
   pull
   [ ! -e "$V/worktrees/g" ] && [ -f "$V/worktrees/a/w1/README.md" ]
+}
+
+# The user's notes: written in the vault, sent to the host. The host's files stay read-only.
+once() { run "$ROOT/scripts/dot-local/bin/repos-pull" once thinkcentre; }
+# pushes: how many pushes the host got so far (a pull is rsync --server --sender).
+pushes() { grep '^rsync --server ' "$S.log" | grep -vc -- '--sender' || true; }
+# fingerprint: the vault's and the host's files, contents and mtimes.
+fingerprint() { (cd "$T" && find repos home/repos-vault -type f -printf '%p %s %T@ %m\n' | LC_ALL=C sort | md5sum); }
+note() { mkdir -p "$(dirname "$V/repos/$1")"; printf '%s\n' "$2" > "$V/repos/$1"; }
+owns() { tr '\0' '\n' < "$XDG_STATE_HOME/repos-pull/thinkcentre/own" | grep -qxF "$1"; }
+
+@test "a note made in the vault goes to the host and stays writable; the next pass changes nothing" {
+  pull
+  note a/docs/deep/mine.md mine; note a/new/n.md n
+  pull
+  [ "$(cat "$S/a/docs/deep/mine.md")" = mine ] && [ "$(cat "$S/a/new/n.md")" = n ]
+  [ -w "$V/repos/a/docs/deep/mine.md" ] && [ ! -w "$V/repos/a/AGENTS.md" ]
+  owns a/new/n.md
+  before=$(fingerprint) n=$(pushes)
+  pull
+  [ "$(fingerprint)" = "$before" ] && [ "$(pushes)" = "$n" ]
+}
+
+@test "a note's edit reaches the host, and its deletion deletes it there" {
+  pull; note a/plan.md v1; pull
+  note a/plan.md v2; pull
+  [ "$(cat "$S/a/plan.md")" = v2 ]
+  rm "$V/repos/a/plan.md"; pull
+  [ ! -e "$S/a/plan.md" ] && ! owns a/plan.md
+}
+
+@test "quick saves of the same size (the same second, most likely) each reach the host, none undone" {
+  pull
+  for v in v1 v2 v3 v4; do
+    note a/plan.md "$v"; pull
+    [ "$(cat "$S/a/plan.md")" = "$v" ] && [ "$(cat "$V/repos/a/plan.md")" = "$v" ]
+  done
+  pull
+  [ "$(cat "$V/repos/a/plan.md")" = v4 ] && [ -z "$(find "$S" "$V" -name '*laptop-conflict*')" ]
+}
+
+@test "a host file edited in the vault: not sent, undone, the edit kept as a new note" {
+  pull
+  chmod u+w "$V/repos/a/AGENTS.md"; echo forced >> "$V/repos/a/AGENTS.md"
+  once
+  [ "$status" -eq 0 ] && [[ $output == *"a/AGENTS.md: a file of the host's, read-only here, was changed here"* ]]
+  [ "$(cat "$S/a/AGENTS.md")" = a/AGENTS.md ] && [ "$(cat "$V/repos/a/AGENTS.md")" = a/AGENTS.md ]
+  [ ! -w "$V/repos/a/AGENTS.md" ]
+  c=("$S"/a/AGENTS.laptop-conflict-*.md)
+  [ "${#c[@]}" -eq 1 ] && grep -q forced "${c[0]}"
+  grep -q forced "$V/repos/a/${c[0]##*/}" && [ -w "$V/repos/a/${c[0]##*/}" ]
+}
+
+@test "a host file deleted in the vault: kept on the host, and back in the vault" {
+  pull
+  rm -f "$V/repos/a/notes.txt"
+  once
+  [ "$status" -eq 0 ] && [[ $output == *"a/notes.txt: a file of the host's, read-only here, was deleted here"* ]]
+  [ -f "$S/a/notes.txt" ] && [ "$(cat "$V/repos/a/notes.txt")" = a/notes.txt ] && [ ! -w "$V/repos/a/notes.txt" ]
+}
+
+@test "both sides changed a note: the host's stays, the laptop's goes beside it on both sides" {
+  pull; note a/plan.md v1; pull
+  echo agent > "$S/a/plan.md"; note a/plan.md laptop
+  once
+  [ "$status" -eq 0 ] && [[ $output == *"a/plan.md: changed here and on the host; yours is plan.laptop-conflict-"* ]]
+  [ "$(cat "$S/a/plan.md")" = agent ] && [ "$(cat "$V/repos/a/plan.md")" = agent ] && [ -w "$V/repos/a/plan.md" ]
+  c=("$S"/a/plan.laptop-conflict-*.md)
+  [ "${#c[@]}" -eq 1 ] && [ "$(cat "${c[0]}")" = laptop ] && [ "$(cat "$V/repos/a/${c[0]##*/}")" = laptop ]
+  owns a/plan.md
+}
+
+@test "the same change on both sides: no conflict copy" {
+  pull; note a/plan.md v1; pull
+  echo same > "$S/a/plan.md"; note a/plan.md same
+  pull
+  [ "$(cat "$S/a/plan.md")" = same ] && [ "$(cat "$V/repos/a/plan.md")" = same ]
+  [ -z "$(find "$S" "$V" -name '*laptop-conflict*')" ]
+}
+
+@test "a note deleted on the host: gone from the vault, the user's no more" {
+  pull; note a/sub/plan.md v1; pull
+  rm "$S/a/sub/plan.md"
+  pull
+  [ ! -e "$V/repos/a/sub" ] && ! owns a/sub/plan.md
+}
+
+@test "a note in a worktree reaches its .claude/worktrees/<name>/" {
+  pull
+  echo wn > "$V/worktrees/a/w1/docs/wn.md"
+  pull
+  [ "$(cat "$S/a/.claude/worktrees/w1/docs/wn.md")" = wn ] && [ -w "$V/worktrees/a/w1/docs/wn.md" ]
+  [ ! -w "$V/worktrees/a/w1/docs/plan.md" ]
+}
+
+@test "a note in a worktree the host removed: kept in orphans/, the worktree not made again" {
+  pull
+  echo wn > "$V/worktrees/a/w1/mine.md"
+  rm -rf "$S/a/.claude/worktrees/w1"
+  once
+  [ "$status" -eq 0 ] && [[ $output == *"its worktree is gone from the host; your note is in orphans/a/w1/mine.md"* ]]
+  [ "$(cat "$V/orphans/a/w1/mine.md")" = wn ]
+  [ ! -e "$S/a/.claude/worktrees/w1" ] && [ ! -e "$V/worktrees/a/w1" ]
+}
+
+@test "a note saved during a pass is not overwritten by the host's version, and is a conflict next pass" {
+  pull; note a/plan.md v1; pull
+  echo agent > "$S/a/plan.md"
+  note a/other.md other   # something to push: the push is where the test types
+  REPOS_PULL_ON_PUSH="echo typed > '$V/repos/a/plan.md'" once
+  [ "$status" -eq 0 ] && [ "$(cat "$V/repos/a/plan.md")" = typed ]
+  pull
+  [ "$(cat "$S/a/plan.md")" = agent ] && [ "$(cat "$V/repos/a/plan.md")" = agent ]
+  c=("$S"/a/plan.laptop-conflict-*.md)
+  [ "${#c[@]}" -eq 1 ] && [ "$(cat "${c[0]}")" = typed ]
+}
+
+@test "a png and a symlink made in the vault are not sent; the png stays" {
+  pull
+  echo img > "$V/repos/a/pic.png"; ln -s AGENTS.md "$V/repos/a/link.md"
+  pull
+  [ ! -e "$S/a/pic.png" ] && [ ! -e "$S/a/link.md" ] && [ ! -L "$S/a/link.md" ] && [ -f "$V/repos/a/pic.png" ]
+}
+
+@test "a push the host refuses part of: the rest lands, the refused note goes next time" {
+  pull
+  echo a/r1.md > "$S.refuse"; note a/r1.md r1; note a/r2.md r2
+  once
+  [ "$status" -eq 1 ] && [[ $output == *"push: repos-pull apply: a/r1.md: refused"* ]]
+  [ "$(cat "$S/a/r2.md")" = r2 ] && [ ! -e "$S/a/r1.md" ] && [ -f "$V/repos/a/r1.md" ]
+  rm "$S.refuse"
+  pull
+  [ "$(cat "$S/a/r1.md")" = r1 ]
+  [ -z "$(find "$S" "$V" -name '*laptop-conflict*')" ]
+}
+
+@test "a host not switched yet refuses writes: the pull goes on, the note waits, said once" {
+  pull
+  touch "$S.nowrite"; note a/n.md n
+  once
+  [ "$status" -eq 1 ] && [ "$(grep -c 'sending to read-only server' <<< "$output")" -eq 1 ]
+  echo more >> "$S/a/AGENTS.md"
+  once
+  [ "$status" -eq 1 ] && ! grep -q 'sending to read-only server' <<< "$output"
+  grep -q more "$V/repos/a/AGENTS.md" && [ -f "$V/repos/a/n.md" ] && [ ! -e "$S/a/n.md" ]
+  rm "$S.nowrite"
+  pull
+  [ "$(cat "$S/a/n.md")" = n ]
+}
+
+@test "the first pass after the read-only repos-pull: nothing sent, the base made from the vault" {
+  pull
+  rm -rf "$XDG_STATE_HOME/repos-pull"
+  find "$V" -type f -exec chmod a-w {} +
+  echo more >> "$S/a/AGENTS.md"
+  n=$(pushes)
+  pull
+  [ "$(pushes)" = "$n" ] && grep -q more "$V/repos/a/AGENTS.md"
+  [ -f "$XDG_STATE_HOME/repos-pull/thinkcentre/base/a/notes.txt" ]
+  [ -f "$XDG_STATE_HOME/repos-pull/thinkcentre/base/a/.claude/worktrees/w1/docs/plan.md" ]
+}
+
+@test "laptop: a note in its folder is written to its own ~/repos" {
+  run "$ROOT/scripts/dot-local/bin/repos-pull" once laptop
+  [ "$status" -eq 0 ]
+  L=$HOME/repos-vault/laptop
+  echo ln > "$L/repos/a/ln.md"
+  run "$ROOT/scripts/dot-local/bin/repos-pull" once laptop
+  [ "$status" -eq 0 ] && [ "$(cat "$S/a/ln.md")" = ln ] && [ ! -e "$REPOS_PULL_FIXTURE.log" ]
+}
+
+@test "the loop: a line from the vault's watcher makes a pass that sends the note" {
+  mkdir -p "$T/bin"; ln -s "$ROOT/tests/stub/inotifywait" "$T/bin/inotifywait"
+  PATH=$T/bin:$PATH REPOS_PULL_SETTLE=0.2 REPOS_PULL_GAP=0 loop
+  pulled a/AGENTS.md
+  sleep 0.5; note a/live.md live
+  sleep 1; [ ! -e "$S/a/live.md" ]          # no line, no pass (the full one is 5 min away)
+  echo "CLOSE_WRITE,CLOSE $V/repos/a/live.md" >> "$S.vault-events"
+  for _ in $(seq 30); do [ -f "$S/a/live.md" ] && break; sleep 0.1; done
+  [ "$(cat "$S/a/live.md")" = live ]
 }
