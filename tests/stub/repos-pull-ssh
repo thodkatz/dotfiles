@@ -24,16 +24,30 @@ case "$1 $2 $3" in
     rc=0
     owned() { [ -f "$F.owned" ] && grep -qxF -- "$1" "$F.owned"; }
     refused() { [ -f "$F.refuse" ] && grep -qxF -- "$1" "$F.refuse"; }
+    declare -A expect=()
+    if [ -f "$st/repos-pull-expect" ]; then
+      while IFS= read -r -d '' p && IFS= read -r -d '' sum; do expect[$p]=$sum; done < "$st/repos-pull-expect"
+    fi
+    # As the applier: the file there is the one the laptop last saw (its sha256, or - for none).
+    expected() {
+      local now=-
+      [ -n "${expect[$1]+x}" ] || return 1
+      if [ -e "$F/$1" ]; then now=$(sha256sum < "$F/$1"); now=${now%% *}; fi
+      [ "$now" = "${expect[$1]}" ]
+    }
     if [ -f "$st/repos-pull-deletes" ]; then
       while IFS= read -r -d '' p; do
         [ -e "$F/$p" ] || continue
-        if owned "$p" && ! refused "$p"; then rm -f "$F/$p"; else echo "repos-pull apply: $p: delete refused" >&2; rc=1; fi
+        if owned "$p" && ! refused "$p" && expected "$p"; then rm -f "$F/$p"
+        else echo "repos-pull apply: $p: delete refused" >&2; rc=1; fi
       done < "$st/repos-pull-deletes"
     fi
     while IFS= read -r -d '' p; do
       p=${p#./}
-      [ "$p" != repos-pull-deletes ] || continue
-      if refused "$p" || { [ -e "$F/$p" ] && ! owned "$p"; }; then echo "repos-pull apply: $p: refused" >&2; rc=1; continue; fi
+      case $p in repos-pull-deletes|repos-pull-expect) continue ;; esac
+      if refused "$p" || { [ -e "$F/$p" ] && ! owned "$p"; } || ! expected "$p"; then
+        echo "repos-pull apply: $p: refused" >&2; rc=1; continue
+      fi
       if ! { mkdir -p "$(dirname "$F/$p")" && cp -p "$st/$p" "$F/$p" && chmod 644 "$F/$p"; }; then rc=1; continue; fi
       owned "$p" || echo "$p" >> "$F.owned"
     done < <(cd "$st" && find . -type f -print0)

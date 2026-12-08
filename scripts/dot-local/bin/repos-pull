@@ -67,13 +67,14 @@ say() { echo "repos-pull: $name: $*" >&2; }
 
 # The host -> the stage: md and txt only, the worktrees in (a .claude/worktrees at any depth: a repo may sit in a
 # folder of repos), every other dot folder (Obsidian hides them), node_modules and Python environments out. The first
-# matching rule wins; -m drops the folders left empty. --modify-window=-1: mtimes compared to the nanosecond, not
+# matching rule wins; -m drops the folders left empty (a worktree's .git file keeps its folder, which tells a worktree
+# that has no md file left from one removed). --modify-window=-1: mtimes compared to the nanosecond, not
 # the second, so an edit of the same size in the same second as the last pull (a note's two saves, ours pushed
 # and the next) isn't skipped.
 pull() {
   rsync -a --delete --delete-excluded -m --safe-links --timeout=60 --modify-window=-1 \
     --exclude=node_modules/ --exclude=venv/ --exclude=site-packages/ --exclude=__pycache__/ \
-    --include='.claude/' --include='.claude/worktrees/' --exclude='.claude/*' \
+    --include='.claude/' --include='.claude/worktrees/' --include='.claude/worktrees/*/.git' --exclude='.claude/*' \
     --exclude='.*/' \
     --include='*/' --include='*.[mM][dD]' --include='*.[tT][xX][tT]' --exclude='*' \
     "${rsh_opt[@]}" "$src" "$stage/"
@@ -162,10 +163,45 @@ to_base() { printf '%s\0' "$1" >> "$work/base"; }
 push_write() {
   vpath "$1"
   if [[ $1 == */* ]]; then mkdir -p -- "$out/${1%/*}" || return; fi
-  cp -p -- "$vp" "$out/$1" && printf '%s\0' "$1" >> "$work/push" || return
-  own[$1]=1   # claimed now: the next pass sees it agreed if it landed, and sends it again if not
+  cp -p -- "$vp" "$out/$1" && printf '%s\0' "$1" >> "$work/push" && expect "$1" || return
+  own[$1]=1 claimed[$1]=1   # claimed now: the next pass sees it agreed if it landed, and sends it again if not
 }
-push_delete() { printf '%s\0' "$1" >> "$work/pushd"; }
+push_delete() { printf '%s\0' "$1" >> "$work/pushd" && expect "$1"; }
+# expect <path>: what the host should hold there, the base's (its sha256, or "-" for none), for its applier to
+# check: an agent's change since the last pass is refused there, not overwritten.
+expect() {
+  local sum=-
+  if [ -f "$base/$1" ] && [ ! -L "$base/$1" ]; then sum=$(sha256sum < "$base/$1") || return; sum=${sum%% *}; fi
+  printf '%s\0%s\0' "$1" "$sum" >> "$out/repos-pull-expect"
+}
+# vsplit <host path>: sets vtop, the vault's folder it is under (repos/ or worktrees/), and vrest, the rest.
+vsplit() {
+  if [[ $1 == */.claude/worktrees/* ]]; then
+    local x=${1%%/.claude/worktrees/*}
+    vtop=$vault/worktrees vrest=$x/${1#"$x"/.claude/worktrees/}
+  else
+    vtop=$vault/repos vrest=$1
+  fi
+}
+# take_host <path>: the vault takes the stage's now, unless the file was saved since it was listed (the next pass
+# sees that), and the base with it. The host's files read-only, the user's notes writable.
+take_host() {
+  local d tmp
+  vpath "$1"; stat_of "$vp"; [ "$st" = "${Vs[$1]-}" ] || return 0
+  if [ -n "${Ss[$1]-}" ]; then
+    d=${vp%/*}
+    mkdir -p -- "$d" && tmp=$(mktemp "$d/.repos-pull.XXXXXX") || return
+    if [ -n "${own[$1]:-}" ]; then
+      cp -p -- "$stage/$1" "$tmp" && chmod u+w -- "$tmp" && mv -fT -- "$tmp" "$vp"
+    else
+      cp -p -- "$stage/$1" "$tmp" && chmod a-w -- "$tmp" && mv -fT -- "$tmp" "$vp"
+    fi || { rm -f -- "$tmp"; return 1; }
+  else
+    rm -f -- "$vp" || return
+    vsplit "$1"; rmdir_up "$vtop" "$vrest"
+  fi
+  to_base "$1"
+}
 # conflict <path> <why>: the vault's version goes beside it, a new note, here and on the host.
 conflict() {
   local from c t i=1
@@ -178,14 +214,15 @@ conflict() {
   say "$1: $2; yours is ${c##*/}"
   vpath "$1"
 }
-# orphan <path>: a note in a worktree the host removed: it goes to orphans/, the host never gets it.
+# orphan <path> <why>: a note of the user's the host no longer has a place for (its worktree removed, or an agent
+# deleted it): it goes to orphans/, not back to the host.
 orphan() {
-  local x=${1%%/.claude/worktrees/*} w o
-  w=${1#"$x"/.claude/worktrees/}; o=$vault/orphans/$x/$w
-  vpath "$1"
+  local o
+  vpath "$1"; vsplit "$1"; o=$vault/orphans/$vrest
+  while [ -e "$o" ]; do o=${o%.*}-1.${o##*.}; done
   mkdir -p -- "${o%/*}" && mv -- "$vp" "$o" || return
-  rmdir_up "$vault/worktrees" "$x/$w"
-  say "$1: its worktree is gone from the host; your note is in ${o#"$vault"/}"
+  rmdir_up "$vtop" "$vrest"
+  say "$1: $2; your note is in ${o#"$vault"/}"
 }
 
 # One file, three-way. Not the user's (an agents' file, or one new on the host): the vault follows the host. The
@@ -194,6 +231,8 @@ classify() {
   local p=$1 lc=0 hc=0 x w
   vpath "$p"
   if [[ $v == L* || $b == L* || $s == L* ]]; then
+    # A symlink: the host's, followed; one made in the vault, left alone (never sent).
+    [ -n "$b" ] || [ -n "$s" ] || return 0
     if ! same "$v" "$s" "$vp" "$stage/$p"; then to_vault "$p"; elif [ "$b" != "$s" ]; then to_base "$p"; fi
     return
   fi
@@ -210,7 +249,12 @@ classify() {
   if [[ $p == */.claude/worktrees/* ]]; then
     x=${p%%/.claude/worktrees/*}; w=${p#"$x"/.claude/worktrees/}
     if [ ! -d "$stage/$x/.claude/worktrees/${w%%/*}" ]; then
-      if [ $lc = 1 ] && [ -n "$v" ]; then orphan "$p" || return; [ -z "$b" ] || to_base "$p"; else to_vault "$p"; fi
+      if [ -n "$v" ] && { [ $lc = 1 ] || [ -n "${own[$p]:-}" ]; }; then
+        orphan "$p" "its worktree is gone from the host" || return
+        [ -z "$b" ] || to_base "$p"
+      else
+        to_vault "$p"
+      fi
       unset 'own[$p]'
       return
     fi
@@ -219,21 +263,29 @@ classify() {
     # Not the user's: the vault follows the host, an edit here kept as a new note.
     if [ $lc = 1 ] && [ -n "$v" ] && ! same "$v" "$s" "$vp" "$stage/$p"; then
       conflict "$p" "a file of the host's, read-only here, was changed here: undone" || return
-    elif [ $lc = 1 ] && [ -z "$v" ] && [ -n "$s" ]; then
-      say "$p: a file of the host's, read-only here, was deleted here: it is back"
+      take_host "$p" || return
+    elif same "$v" "$s" "$vp" "$stage/$p"; then
+      to_base "$p"; chmod a-w -- "$vp" 2>/dev/null || true
+    else
+      if [ $lc = 1 ] && [ -z "$v" ]; then say "$p: a file of the host's, read-only here, was deleted here: it is back"; fi
+      to_vault "$p"
     fi
-    if same "$v" "$s" "$vp" "$stage/$p"; then to_base "$p"; chmod a-w -- "$vp" 2>/dev/null || true; else to_vault "$p"; fi
   elif [ $hc = 0 ]; then
-    if [ -n "$v" ]; then push_write "$p" || return; else push_delete "$p"; fi
+    if [ -n "$v" ]; then push_write "$p" || return; else push_delete "$p" || return; fi
   elif [ $lc = 0 ]; then
-    to_vault "$p"; [ -n "$s" ] || unset 'own[$p]'
+    if [ -z "$s" ] && [ -n "$v" ]; then
+      orphan "$p" "deleted on the host" || return
+      to_base "$p"; unset 'own[$p]'
+    else
+      to_vault "$p"
+    fi
   elif same "$v" "$s" "$vp" "$stage/$p"; then
     to_base "$p"; [ -z "$v" ] || touch -h -r "$stage/$p" -- "$vp"; [ -n "$s" ] || unset 'own[$p]'
   elif [ -n "$v" ]; then
     conflict "$p" "changed here and on the host" || return
-    to_vault "$p"
     # Never agreed (the host made a file there too), or deleted there: not the user's any more.
     [ -n "$b" ] && [ -n "$s" ] || unset 'own[$p]'
+    take_host "$p" || return
   else
     say "$p: deleted here, changed on the host: the host's is back"
     to_vault "$p"
@@ -247,6 +299,7 @@ push() {
   [ -s "$work/push" ] || [ -s "$work/pushd" ] || { rm -f "$stage.pusherr"; return 0; }
   cp "$work/push" "$work/send" 2>/dev/null || : > "$work/send"
   if [ -s "$work/pushd" ]; then cp "$work/pushd" "$out/repos-pull-deletes"; printf 'repos-pull-deletes\0' >> "$work/send"; fi
+  printf 'repos-pull-expect\0' >> "$work/send"
   if [ "$name" = laptop ]; then
     local_apply 2> "$work/err" || rc=1
   else
@@ -355,6 +408,18 @@ seed() {
       rsync -a --files-from="$work/seed" --from0 "${vp%/-}/" "$new/$wt/" || return
   done
   mv -T -- "$new" "$base"
+  # Its writable md and txt files are the user's notes (a base lost, not the read-only vault's first pass).
+  find_rw() {
+    find . -mindepth 1 -name '.*' -prune -o -type f -perm -u+w \( -iname '*.md' -o -iname '*.txt' \) -printf '%P\0'
+  }
+  {
+    [ ! -f "$ownf" ] || cat -- "$ownf"
+    (cd "$vault/repos" && find_rw)
+    for wt in "${!wts[@]}"; do
+      vpath "$wt/-"; [ -d "${vp%/-}" ] || continue
+      (cd "${vp%/-}" && find_rw) | while IFS= read -r -d '' p; do printf '%s/%s\0' "$wt" "$p"; done
+    done
+  } > "$ownf.new" && mv -fT -- "$ownf.new" "$ownf"
 }
 
 # Each step ends in `|| return`: the loop calls pass in an `if`, where set -e doesn't apply.
@@ -363,7 +428,7 @@ pass() {
   pull || return
   rm -rf -- "$out" "$work" && mkdir -p -- "$out" "$work" || return
   local p v b s rc=0
-  local -A wts=() own=() Vs=() Bs=() Ss=() hv=() all=()
+  local -A wts=() own=() claimed=() Vs=() Bs=() Ss=() hv=() all=()
   while IFS= read -r -d '' p; do wts[$p]=1; done < <(worktrees "$stage"; worktrees "$base")
   [ -d "$base" ] || seed || return
   if [ -f "$ownf" ]; then while IFS= read -r -d '' p; do own[$p]=1; done < "$ownf"; fi
@@ -375,10 +440,18 @@ pass() {
     classify "$p" || return
   done
   push || rc=1
+  save_own || return
   apply_vault || return
   apply_base || return
-  for p in "${!own[@]}"; do printf '%s\0' "$p"; done > "$ownf.new" && mv -fT -- "$ownf.new" "$ownf" || return
+  save_own || return
   return "$rc"
+}
+# The user's notes, saved: those still somewhere (the vault, the base, the host), or claimed by this pass.
+save_own() {
+  local p
+  for p in "${!own[@]}"; do
+    if [ -n "${all[$p]:-}${claimed[$p]:-}" ]; then printf '%s\0' "$p"; fi
+  done > "$ownf.new" && mv -fT -- "$ownf.new" "$ownf"
 }
 
 # A pass holding the host's lock: the service and a `repos-pull once` by hand never write the same vault at once.

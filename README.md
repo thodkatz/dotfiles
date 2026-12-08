@@ -33,7 +33,8 @@ and `laptop/`, this laptop's own `~/repos`. Each folder holds:
 - `repos/<repo>`, each checkout;
 - `worktrees/<repo>/<name>`, the agents' worktrees. They sit under `.claude/worktrees` there, a dot folder that
   Obsidian hides;
-- `orphans/`, if ever needed: a note you wrote in a worktree that the host removed before it got the note.
+- `orphans/`, if ever needed: a note of yours whose place on the machine is gone (an agent deleted it, or
+  removed its worktree). It's kept here, not sent back.
 
 **The agents' files are read-only; your notes go to the machine.**
 - Every file that came from the machine is read-only in the vault (Obsidian won't save an edit). An edit forced
@@ -41,16 +42,24 @@ and `laptop/`, this laptop's own `~/repos`. Each folder holds:
   `<name>.laptop-conflict-<time>.md`, a note of yours.
 - **A note you create** (an `.md` or `.txt` file anywhere in `repos/` or in a worktree) is sent to the machine,
   where agents read it in `/workspace`. It stays yours: edits and deletion in Obsidian follow it there.
+- **Names agents or tools act on are refused:**
+  - `CLAUDE.md`, `AGENTS.md`, `SKILL.md`, `GEMINI.md`, `requirements*.txt`, `CMakeLists.txt` and the like;
+  - anything in a folder named `skills`, `commands`, `agents` or `hooks`.
+
+  Such a note stays in the vault, and the log says the machine refused it.
 - **You and an agent both changed one of your notes since the last pass:** the machine's version stays, and yours
   is saved beside it as `<name>.laptop-conflict-<time>.md`, on both sides. The service's log says so.
-- **The machine decides what's yours.** Its applier (nixed's `modules/repos-pull/apply.sh`) creates a note only
-  where there is no file, keeps a list of what it created (`~/.local/state/repos-pull/owned`, outside `~/repos`),
-  and changes or deletes only those.
-  - The laptop keeps its own list, and what both sides last agreed on, in `~/.local/state/repos-pull/<machine>`.
-  - Delete that folder and the next pass starts over from the vault's read-only files, sending nothing.
-- **A note lands in a git checkout as an untracked file.** An agent working there may commit it, or clean it
-  away. A note named `CLAUDE.md` or `AGENTS.md`, in a folder that has none, is one agents will follow.
-- Images and other files you add in the vault stay on the laptop.
+- **The machine decides what's yours.** Its applier (nixed's `modules/repos-pull/apply.sh`):
+  - creates a note only where there is no file;
+  - keeps a list of what it created (`~/.local/state/repos-pull/owned`, outside `~/repos`);
+  - changes or deletes only those, and only while they hold what the laptop last saw (an agent's change since is
+    refused, and becomes a conflict on the next pass).
+- **The laptop keeps its own state** in `~/.local/state/repos-pull/<machine>`: its list of your notes, and what both
+  sides last agreed on. Delete that folder and the next pass starts over: the vault's read-only files are the
+  machine's, and its writable ones are your notes.
+- **A note lands in a git checkout as an untracked file.** An agent working there may commit it, or clean it away
+  (it then lands in `orphans/`).
+- Images, symlinks and other files you add in the vault stay on the laptop.
 - **Each host's key runs nothing but:**
   - `rrsync -ro` on `~/repos`;
   - a push into an empty folder, which the applier then moves in: md or txt only, no dot folder (except an

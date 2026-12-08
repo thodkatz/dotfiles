@@ -19,23 +19,31 @@ Two repos:
   - `rrsync -wo -munge` into a fresh folder in bwrap confines the receiver. The applier decides what lands.
   - Probed: `rsync --delete` over a folder that still holds an excluded file exits 0 (`cannot delete non-empty
     directory`), and anchored `--exclude-from --from0` paths need wildcard escaping.
-- **Built, on nixed branch `repos-bisync` (pushed, `35fde8f`):**
-  - `apply.sh` with its ownership list, `apply-test.sh`, `command.sh`'s push branch, the module, and the
-    investigation;
+- **Built, on nixed PR #115 (branch `repos-bisync`, pushed):**
+  - `apply.sh` with its ownership list and the expected sha256s, refusing the names agents act on, run in bwrap;
+    `apply-test.sh`; `command.sh`'s push branch; the module; the investigation; `AGENTS.md`;
   - the check and the applier's test pass.
-- **Built, in dotfiles' worktree `repos-notes` (not committed yet):**
-  - `repos-pull` (three-way, ownership, `watch-vault`), the stub and tests 1–16, the README, the BACKLOG lines,
-    `docs/knowledge/bash-kill-setsid-group.md`;
-  - `tests/repos-pull.bats` passes 38/38;
-  - the real client ran end to end against the rendered `command.sh` (rrsync in bwrap, `apply.sh`), all steps as
-    designed.
-- **Two fixes found by the tests:**
-  - the listed-path rsyncs need `-I`: rsync's quick check is whole seconds;
-  - the loop kills its watchers' groups with `env kill`: bash's builtin missed one.
+- **Built, dotfiles' worktree `repos-notes` (`65ad25c`, then the review's fixes, local only, not yet on
+  master):**
+  - `repos-pull`, the stub, `tests/repos-pull.bats` 44/44, the README, the BACKLOG lines, a knowledge note;
+  - the real client ran end to end against the rendered `command.sh` (rrsync and the applier in bwrap).
+- **Reviewed:** `/code-review high` on both changes. Fixed, each with a test:
+  - instruction-file names;
+  - the applier in bwrap;
+  - compare-and-swap by sha256;
+  - `own` saved after the push and pruned;
+  - a conflict resolved at once (one copy while the user types);
+  - the user's notes deleted on the host kept in `orphans/`;
+  - the seed's `own`;
+  - a worktree's `.git` pulled;
+  - a vault-only symlink left alone.
+
+  Left as they are, with reasons in the investigation: one refusal fails the push; the duplicated path walk;
+  `watch-vault`'s own events.
 - **Not verified:** bwrap and nixpkgs' rrsync under sshd on a host, and Obsidian's writes. A guest can't reach a
   host or the laptop.
 - **Blocks:** nothing.
-- **Next:** the full bats suite and shellcheck; `/code-review` of both changes; nixed PR and merge; dotfiles commit to master.
+- **Next:** a second `/code-review` of the fixes; then merge #115, commit dotfiles to master, delete this plan.
 
 ## Context
 

@@ -334,11 +334,65 @@ owns() { tr '\0' '\n' < "$XDG_STATE_HOME/repos-pull/thinkcentre/own" | grep -qxF
   [ -z "$(find "$S" "$V" -name '*laptop-conflict*')" ]
 }
 
-@test "a note deleted on the host: gone from the vault, the user's no more" {
+@test "a note an agent deleted on the host: kept in orphans/, not sent back, the user's no more" {
   pull; note a/sub/plan.md v1; pull
   rm "$S/a/sub/plan.md"
+  once
+  [ "$status" -eq 0 ] && [[ $output == *"a/sub/plan.md: deleted on the host; your note is in orphans/a/sub/plan.md"* ]]
+  [ "$(cat "$V/orphans/a/sub/plan.md")" = v1 ] && [ ! -e "$V/repos/a/sub" ] && ! owns a/sub/plan.md
   pull
-  [ ! -e "$V/repos/a/sub" ] && ! owns a/sub/plan.md
+  [ ! -e "$S/a/sub/plan.md" ] && [ ! -e "$S/orphans" ]
+}
+
+@test "a sent note in a worktree the host removed: kept in orphans/, not lost" {
+  pull; echo wn > "$V/worktrees/a/w1/mine.md"; pull
+  [ -f "$S/a/.claude/worktrees/w1/mine.md" ]
+  rm -rf "$S/a/.claude/worktrees/w1"
+  pull
+  [ "$(cat "$V/orphans/a/w1/mine.md")" = wn ] && [ ! -e "$V/worktrees/a/w1" ]
+}
+
+@test "a note in a worktree that has no md file left: sent there, not orphaned" {
+  pull
+  rm "$S/a/.claude/worktrees/w1/README.md" "$S/a/.claude/worktrees/w1/docs/plan.md"
+  pull
+  mkdir -p "$V/worktrees/a/w1"; echo todo > "$V/worktrees/a/w1/todo.md"   # its folder emptied, made again
+  pull
+  [ "$(cat "$S/a/.claude/worktrees/w1/todo.md")" = todo ] && [ ! -e "$V/orphans" ]
+}
+
+@test "a conflict while the user keeps typing: one conflict copy, not one per pass" {
+  pull; note a/plan.md v1; pull
+  echo agent > "$S/a/plan.md"; note a/plan.md laptop
+  note a/other.md other
+  REPOS_PULL_ON_PUSH="echo typed2 > '$V/repos/a/plan.md'" once
+  [ "$status" -eq 0 ]
+  REPOS_PULL_ON_PUSH="echo typed3 > '$V/repos/a/plan.md'" once
+  pull
+  c=("$S"/a/plan.laptop-conflict-*.md)
+  [ "${#c[@]}" -eq 1 ] && [ "$(cat "${c[0]}")" = laptop ]
+  [ "$(cat "$S/a/plan.md")" = typed3 ] && [ "$(cat "$V/repos/a/plan.md")" = typed3 ]
+}
+
+@test "the state lost, the notes are still the user's: writable, and sent when edited" {
+  pull; note a/plan.md v1; pull
+  rm -rf "$XDG_STATE_HOME/repos-pull"
+  pull
+  [ -w "$V/repos/a/plan.md" ] && [ ! -w "$V/repos/a/AGENTS.md" ] && owns a/plan.md
+  note a/plan.md v2; pull
+  [ "$(cat "$S/a/plan.md")" = v2 ]
+}
+
+@test "an agent's change to a note between the laptop's pull and its push is refused, then a conflict" {
+  pull; note a/plan.md v1; pull
+  note a/plan.md laptop
+  REPOS_PULL_ON_PUSH="echo agent > '$S/a/plan.md'" once
+  [ "$status" -eq 1 ] && [[ $output == *"a/plan.md: refused"* ]]
+  [ "$(cat "$S/a/plan.md")" = agent ]
+  pull
+  [ "$(cat "$S/a/plan.md")" = agent ] && [ "$(cat "$V/repos/a/plan.md")" = agent ]
+  c=("$S"/a/plan.laptop-conflict-*.md)
+  [ "${#c[@]}" -eq 1 ] && [ "$(cat "${c[0]}")" = laptop ]
 }
 
 @test "a note in a worktree reaches its .claude/worktrees/<name>/" {
@@ -371,11 +425,12 @@ owns() { tr '\0' '\n' < "$XDG_STATE_HOME/repos-pull/thinkcentre/own" | grep -qxF
   [ "${#c[@]}" -eq 1 ] && [ "$(cat "${c[0]}")" = typed ]
 }
 
-@test "a png and a symlink made in the vault are not sent; the png stays" {
+@test "a png and a symlink made in the vault are not sent, and both stay" {
   pull
   echo img > "$V/repos/a/pic.png"; ln -s AGENTS.md "$V/repos/a/link.md"
-  pull
+  pull; pull
   [ ! -e "$S/a/pic.png" ] && [ ! -e "$S/a/link.md" ] && [ ! -L "$S/a/link.md" ] && [ -f "$V/repos/a/pic.png" ]
+  [ "$(readlink "$V/repos/a/link.md")" = AGENTS.md ]
 }
 
 @test "a push the host refuses part of: the rest lands, the refused note goes next time" {
