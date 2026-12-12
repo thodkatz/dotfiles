@@ -226,11 +226,14 @@ The hosts are in `~/.config/fleet/hosts` (one ssh destination per line, from thi
 
 The guest's tmux has its own config, `tmux/dot-config/tmux/guest.conf`: the gruvbox look on tmux's own keys (prefix
 `C-b`, and agent-methodology's `C-b u` switches a session's mode), windows from 0, the mouse on (the dashboard takes
-clicks), the host's name on a dimmed purple on the left, workmux's branch glyph drawn dim. `C-b C-s` opens workmux's
+clicks), the host's name on a dimmed purple on the left. A tab names what its window is doing, with no number (`C-b w`
+lists the windows): an agent's is its project and the task Claude Code titled its session with, `selfhosted:voice-agent-guar…`
+(whole on the current tab), and workmux's own name (`selfhosted-2`) until the session has titled itself; the windows'
+names stay workmux's, which finds its agents by them. `C-b C-s` opens workmux's
 dashboard in a popup over the window you are in; `C-b C-t` turns its sidebar, a column in every window with each
 agent's status, on and off; it starts off. The tabs carry workmux's
-status icon, drawn as a glyph of the font: a robot (working), a speech bubble (waiting), a check (done). It, the
-branch glyph and the dashboard's icons are Nerd Font's (agent-methodology's workmux config, `nerdfont: true`), so the
+status icon, drawn as a glyph of the font: a robot (working), a speech bubble (waiting), a check (done). It and
+the dashboard's icons are Nerd Font's (agent-methodology's workmux config, `nerdfont: true`), so the
 terminal you look through needs a Nerd Font, alacritty's (*Install*); the dashboard's own status icons are emoji, so
 it needs an emoji font too. A host, with no desktop, needs neither. nixed links it as each guest's
 `~/.config/tmux/tmux.conf` (nixed#45), so a guest's tmux server starts with it. A server already running reads it, and
