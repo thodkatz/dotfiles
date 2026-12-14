@@ -383,7 +383,8 @@ EOF
   t -u new-session -d -s agents-selfhosted -n c 'sleep 600'
   t -u new-session -d -s agents-ethaae -n d 'sleep 600'
   left=$(t -u show -gv status-left) right=$(t -u show -gv status-right)
-  [[ "$(t -u display -p -t agents-nixed:a "$left")" == *'#[default] #[bg=#504945]#[fg=#fbf1c7]#[bold] nixed #[default] ' ]]
+  [[ "$(t -u display -p -t agents-nixed:a "$left")" == *"#[default] #[fg=#83a598]#[bold]nixed#[default] #[fg=#928374]$(printf '\xe2\x94\x82')#[default] " ]]
+  [[ "$(t -u display -p -t agents-nixed:a "$left")" != *'#[bg=#504945]'* ]]   # not the current tab's look
   [[ "$(t -u display -p -t agents:dashboard "$left")" == *'#[default] ' ]]
   [[ "$(t -u display -p -t agents:dashboard "$left")" != *'#[bold]'* ]]
   # nobody waiting: the date alone
