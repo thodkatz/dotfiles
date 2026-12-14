@@ -342,6 +342,16 @@ wait_log() {
   [[ "$(t list-keys -T prefix H)" == *"switch-client -t =agents" ]]
 }
 
+@test "guest.conf: C-b w shows a window as its tab, then the task of the agent that started it" {
+  local g=$'\uf418'
+  tmux -u -L "$FLEET_TMUX_SOCKET" -f "$ROOT/tmux/dot-config/tmux/guest.conf" new-session -d -s agents -n "$g nixed-2" 'sleep 600'
+  t select-pane -t agents:0 -T '✳ S1 guest latency'
+  [ "$(t display-message -p -t agents:0 '#{E:@tree_window}')" = 'S1 guest latency' ]
+  t set-option -w -t agents:0 @agent_parent_task 'Cross-host roadmap'
+  [ "$(t display-message -p -t agents:0 '#{E:@tree_window}')" = 'S1 guest latency #[fg=#928374]↳ Cross-host roadmap#[default]' ]
+  [[ "$(t list-keys -T prefix w)" == *choose-tree*'@tree_window'* ]]
+}
+
 @test "guest.conf: an agent's tab is its task, once its session has titled itself; no number" {
   g=$'\xef\x90\x98'   # U+F418 by its bytes, and tmux -u: neither follows the locale
   tmux -u -L "$FLEET_TMUX_SOCKET" -f "$ROOT/tmux/dot-config/tmux/guest.conf" new-session -d -s agents -n "$g selfhosted-2" 'sleep 600'

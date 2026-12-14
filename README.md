@@ -228,7 +228,7 @@ The guest's tmux has its own config, `tmux/dot-config/tmux/guest.conf`: the gruv
 `C-b`, and agent-methodology's `C-b u` switches a session's mode), windows from 0, the mouse on (the dashboard takes
 clicks), the host's name on a dimmed purple on the left, then the project. Each project's agents are a tmux session of
 their own, `agents-<project>` (agent-methodology#285), so the tab row is one project's; `C-b w` is the tree of projects
-and their agents, `C-b s` the projects, `C-b H` goes home to `agents` (the dashboard's window and the windows outside a
+and their agents (an agent another started shows that one's task after it, `↳ Cross-host roadmap`), `C-b s` the projects, `C-b H` goes home to `agents` (the dashboard's window and the windows outside a
 project, which the dashboard can't jump to), and the right of the bar lists the projects with an agent waiting for you
 (`󰍡 nixed selfhosted`). A tab names what its window is doing, with no number: an agent's is the task Claude Code titled its session with, `voice-agent-guard-pl…` (up to 40
 characters on the current tab), and workmux's own name (`selfhosted-2`) until the session has titled itself; the windows'
