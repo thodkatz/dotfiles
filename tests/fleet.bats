@@ -319,12 +319,13 @@ wait_log() {
   [ "$output" = $'pane\tmine\npane\tfleetwood\nwindow\tmine\nstate\tfleet' ]
 }
 
-@test "guest.conf: loads clean on tmux's own keys, the mouse on, windows from 0, the tabs ending in workmux's status" {
+@test "guest.conf: loads clean on tmux's own keys, the mouse on, windows from 0, a closed session's client kept, the tabs ending in workmux's status" {
   run tmux -L "$FLEET_TMUX_SOCKET" -f "$ROOT/tmux/dot-config/tmux/guest.conf" new-session -d -s agents 'sleep 600'
   [ "$status" -eq 0 ] && [ -z "$output" ]
   [ "$(t show -gv prefix)" = C-b ]
   [ "$(t show -gv mouse)" = on ]
   [ "$(t show -gv base-index)" = 0 ]
+  [ "$(t show -gv detach-on-destroy)" = previous ]
   [[ "$(t show -gv window-status-format)" == *'#{?@workmux_status, #{E:@tab_icon},} ' ]]
   [[ "$(t show -gv window-status-current-format)" == *'#{?@workmux_status, #{E:@tab_icon},} ' ]]
 }
