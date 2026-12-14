@@ -226,8 +226,10 @@ The hosts are in `~/.config/fleet/hosts` (one ssh destination per line, from thi
 
 The guest's tmux has its own config, `tmux/dot-config/tmux/guest.conf`: the gruvbox look on tmux's own keys (prefix
 `C-b`, and agent-methodology's `C-b u` switches a session's mode), windows from 0, the mouse on (the dashboard takes
-clicks), the host's name on a dimmed purple on the left. A tab names what its window is doing, with no number (`C-b w`
-lists the windows): an agent's is the task Claude Code titled its session with, `voice-agent-guard-pl…` (up to 40
+clicks), the host's name on a dimmed purple on the left, then the project. Each project's agents are a tmux session of
+their own, `agents-<project>` (agent-methodology#285), so the tab row is one project's; `C-b w` is the tree of projects
+and their agents, `C-b s` the projects, and the right of the bar lists the projects with an agent waiting for you
+(`󰍡 nixed selfhosted`). A tab names what its window is doing, with no number: an agent's is the task Claude Code titled its session with, `voice-agent-guard-pl…` (up to 40
 characters on the current tab), and workmux's own name (`selfhosted-2`) until the session has titled itself; the windows'
 names stay workmux's, which finds its agents by them. `C-b C-s` opens workmux's
 dashboard in a popup over the window you are in; `C-b C-t` turns its sidebar, a column in every window with each
@@ -274,7 +276,7 @@ too. On a host, `fleet --local` uses that host's `~/.agentvm/keys/id_ed25519` by
 |---|---|
 | `fleet` | the only guest attached from this terminal; with several, start the session if needed, then attach (or switch to it from inside tmux) |
 | `fleet attach <guest>` | that guest, attached from this terminal |
-| a guest's window | named after the guest: its `agents` tmux session, attached over ssh, on `dashboard`. `C-b` is the guest's tmux there: its bar lists the agents' windows (with workmux's status icons, and `UNATTENDED` on an unattended one), `C-b w` picks one, `C-b d` comes back to a line that attaches again at Enter or in 15 s (also after a dropped link). A host that was down at the start gets a window named after it, which attaches its guest once it answers. A window you closed comes back after `tmux kill-session -t fleet` and `fleet` |
+| a guest's window | named after the guest: its `agents` tmux session, attached over ssh, on `dashboard`. `C-b` is the guest's tmux there: its bar lists the agents' windows (with workmux's status icons, and `UNATTENDED` on an unattended one), `C-b w` picks one from the tree of projects, `C-b d` comes back to a line that attaches again at Enter or in 15 s (also after a dropped link). A host that was down at the start gets a window named after it, which attaches its guest once it answers. A window you closed comes back after `tmux kill-session -t fleet` and `fleet` |
 | `fleet ls`, `fleet doctor`, `fleet help` | guests, the checks, the rest |
 
 Your own panes show their command and directory on their border; the focused pane's border is blue. The theme is

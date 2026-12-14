@@ -374,3 +374,23 @@ wait_log() {
 x x
 EOF
 }
+
+@test "guest.conf: a project's session names it on the left; the right lists the projects with an agent waiting, across sessions" {
+  tmux -u -L "$FLEET_TMUX_SOCKET" -f "$ROOT/tmux/dot-config/tmux/guest.conf" new-session -d -s agents -n dashboard 'sleep 600'
+  t -u new-session -d -s agents-nixed -n a 'sleep 600'
+  t -u new-window -d -t agents-nixed: -n b 'sleep 600'
+  t -u new-session -d -s agents-selfhosted -n c 'sleep 600'
+  t -u new-session -d -s agents-ethaae -n d 'sleep 600'
+  left=$(t -u show -gv status-left) right=$(t -u show -gv status-right)
+  [[ "$(t -u display -p -t agents-nixed:a "$left")" == *'#[default] #[bg=#504945]#[fg=#fbf1c7]#[bold] nixed #[default] ' ]]
+  [[ "$(t -u display -p -t agents:dashboard "$left")" == *'#[default] ' ]]
+  [[ "$(t -u display -p -t agents:dashboard "$left")" != *'#[bold]'* ]]
+  # nobody waiting: the date alone
+  [[ "$(t -u display -p -t agents:dashboard "$right")" == '#[fg=#928374]'* ]]
+  # by their bytes: 💬, 🤖, and the speech bubble's glyph U+F0361
+  t -u set -w -t agents-nixed:a @workmux_status "$(printf '\xf0\x9f\x92\xac')"
+  t -u set -w -t agents-nixed:b @workmux_status "$(printf '\xf0\x9f\x92\xac')"
+  t -u set -w -t agents-selfhosted:c @workmux_status "$(printf '\xf0\x9f\x92\xac')"
+  t -u set -w -t agents-ethaae:d @workmux_status "$(printf '\xf0\x9f\xa4\x96')"
+  [[ "$(t -u display -p -t agents:dashboard "$right")" == "#[fg=#fabd2f]$(printf '\xf3\xb0\x8d\xa1') nixed selfhosted #[fg=#928374]"* ]]
+}
