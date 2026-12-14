@@ -336,6 +336,12 @@ wait_log() {
   [[ "$(t list-keys -T prefix C-t)" == *run-shell*'workmux sidebar'* ]]
 }
 
+@test "guest.conf: prefix H switches the client home, to the session named exactly agents" {
+  tmux -L "$FLEET_TMUX_SOCKET" -f "$ROOT/tmux/dot-config/tmux/guest.conf" new-session -d -s agents-nixed 'sleep 600'
+  t new-session -d -s agents 'sleep 600'
+  [[ "$(t list-keys -T prefix H)" == *"switch-client -t =agents" ]]
+}
+
 @test "guest.conf: an agent's tab is its task, once its session has titled itself; no number" {
   g=$'\xef\x90\x98'   # U+F418 by its bytes, and tmux -u: neither follows the locale
   tmux -u -L "$FLEET_TMUX_SOCKET" -f "$ROOT/tmux/dot-config/tmux/guest.conf" new-session -d -s agents -n "$g selfhosted-2" 'sleep 600'
