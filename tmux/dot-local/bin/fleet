@@ -464,9 +464,11 @@ CLAUDES_USAGE='usage: claudes [--repo R] [--host H] [--attended | --unattended] 
 # (methodology hosts --pick, agent-methodology), the start in the chosen guest's clone of the repo, as a guest's own
 # claudes would (methodology next, AGENT_PLACED_FROM: it shows nothing there), and this terminal is switched to the
 # window of its project and host, on its agent's window (its @@pane). --unattended's is started and shown nowhere, as a
-# guest's own. The repo: --repo, else the folder of ~/repos (FLEET_REPOS) the cwd is in; the guest's main checkout of it
+# guest's own. The repo: --repo, else the folder of ~/repos (FLEET_REPOS) the cwd is in; the guest's main checkout of it,
+# which the chosen guest clones first when it has none, and fetches (methodology clones --ensure, from the origin the
+# pick names: nixed's any-host S3, so the start is the forge's current state)
 cmd_claudes() {
-  local repo='' host='' unatt=0 fwd=() root cwd pick th tip why via cmd log rc pane gs w
+  local repo='' host='' unatt=0 fwd=() root cwd pick th tip why org ens via cmd log rc pane gs w
   while [ $# -gt 0 ]; do
     case $1 in
       --repo|--host) [ $# -ge 2 ] && [ -n "$2" ] || die "$CLAUDES_USAGE"
@@ -493,10 +495,12 @@ cmd_claudes() {
   pick=$ANSWER
   [ -z "$(jq -r '.error // empty' <<<"$pick")" ] || die "claudes: $(jq -r .error <<<"$pick")"
   th=$(jq -r '.host // empty' <<<"$pick"); tip=$(jq -r '.ip // empty' <<<"$pick"); why=$(jq -r '.why // empty' <<<"$pick")
+  org=$(jq -r '.origin // empty' <<<"$pick")
   [ -n "$th" ] && [ -n "$tip" ] || { th=$ASKER_HOST tip=$ASKER; }
   via=-; [ "$LOCAL" != 1 ] || [ "$tip" = "$ASKER" ] || via=$ASKER
   echo "claudes: $repo on $th ($tip)${why:+: $why}"
-  cmd="cd /workspace/$(printf %q "$repo") && AGENT_PLACED_FROM=$(printf %q "$(local_host)") methodology next ${fwd[*]+$(printf '%q ' "${fwd[@]}")}"
+  ens=; [ -z "$org" ] || ens="methodology clones --ensure $(printf %q "$repo") $(printf %q "$org") && "
+  cmd="${ens}cd /workspace/$(printf %q "$repo") && AGENT_PLACED_FROM=$(printf %q "$(local_host)") methodology next ${fwd[*]+$(printf '%q ' "${fwd[@]}")}"
   log=$(mktemp "${TMPDIR:-/tmp}/fleet-claudes.XXXXXX") || die "claudes: no temporary file"
   gssh plain "$tip" "$via" "$cmd" </dev/null 2>&1 | tee "$log" | grep --line-buffered -v '^@@'
   rc=${PIPESTATUS[0]}

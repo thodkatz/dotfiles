@@ -257,6 +257,13 @@ wait_log() {
   [ "$(t show -gv @fleet-booted-fleet)" = f ]
 }
 
+@test "claudes: a pick that names an origin: the chosen guest clones the repo when it lacks it, and fetches, before the start" {
+  jq '.origin = "http://agent-broker.internal:8702/thodkatz/nixed.git"' "$FLEET_FIXTURES/pick.json" > "$FLEET_FIXTURES/p" && mv "$FLEET_FIXTURES/p" "$FLEET_FIXTURES/pick.json"
+  FLEET_HOSTNAME=laptop run "$FLEET" claudes --repo nixed --unattended "go"
+  [ "$status" -eq 0 ]
+  grep -q 'agentvm@192.168.123.51 methodology clones --ensure nixed http://agent-broker.internal:8702/thodkatz/nixed.git && cd /workspace/nixed && AGENT_PLACED_FROM=laptop methodology next --unattended go' "$FLEET_FIXTURES/ssh.log"
+}
+
 @test "claudes: --unattended starts and shows nothing; --repo and --host go where they say; no repo is said" {
   FLEET_HOSTNAME=laptop run "$FLEET" claudes --repo everse --host nixos --unattended "go"
   [ "$status" -eq 0 ]

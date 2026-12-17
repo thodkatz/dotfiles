@@ -154,7 +154,9 @@ else the folder under `FLEET_REPOS` (`~/repos`) the cwd is in.
 1. The pick, on the guest asked first (D15): `methodology hosts --pick --repo R [--origin <its clone's>] [--host H]
    --json`. An error ends it, said; no host chosen (one host) is the guest asked.
 2. The start, in the chosen guest: `cd /workspace/R && AGENT_PLACED_FROM=<this machine> methodology next <the rest>`,
-   its output shown but for the `@@` lines. A placed start shows nothing there (agent-methodology's `show`); an
+   its output shown but for the `@@` lines. When the pick names an origin (`.origin`: the asked guest has a clone), it
+   is preceded by `methodology clones --ensure R <origin>`: the chosen guest clones R when it has none, and fetches it,
+   so the start is the forge's current state (nixed's any-host S3, agent-methodology#299). A placed start shows nothing there (agent-methodology's `show`); an
    attended one prints `@@pane <id>` once its pane is known (agent-methodology#298).
 3. With a pane: `tmux select-window -t <pane>` on the guest (its session's current window becomes the agent's), then
    the window of that guest session made if missing, and this terminal switched to it (inside tmux) or attached.
