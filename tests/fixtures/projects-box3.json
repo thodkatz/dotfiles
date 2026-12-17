@@ -1,0 +1,6 @@
+{
+  "box3": {
+    "vmName": "agentvm-box3", "ip": "192.168.124.51", "path": "/home/theo/repos",
+    "mac": "02:00:00:00:00:52", "extras": [], "tap": "vm-box3", "stateDir": "/var/lib/microvms/agentvm-box3"
+  }
+}

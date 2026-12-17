@@ -1,0 +1,21 @@
+{
+ "me": "nixos",
+ "hosts": [
+  {"host": "nixos", "guest": "agentvm-repos", "ip": "192.168.122.51", "local": true, "ok": true, "out": null, "veto": null,
+   "free_mib": 4791, "psi_some60": 0.09, "psi_full60": 0.07, "load_per_cpu": 0.455,
+   "sessions": [
+    {"worktree": "nixed", "project": "nixed", "status": "working", "title": "✳ S2b one tmux across machines", "pane_id": "%6", "agent_kind": "claude", "session": "agents-nixed"},
+    {"worktree": "nixed", "project": "nixed", "status": "done", "title": "⠐ Cross-host roadmap", "pane_id": "%8", "agent_kind": "claude", "session": "agents-nixed"},
+    {"worktree": "everse", "project": "everse", "status": "-", "title": "✳ native tools", "pane_id": "%2", "agent_kind": "claude", "session": "agents-everse"},
+    {"worktree": "workspace", "project": null, "status": "-", "title": "scratch", "pane_id": "%3", "agent_kind": "codex", "session": "agents"}
+   ]},
+  {"host": "thinkcentre", "guest": "agentvm-thinkrepos", "ip": "192.168.123.51", "local": false, "ok": true, "out": null, "veto": null,
+   "free_mib": 5222, "psi_some60": 0.01, "psi_full60": 0, "load_per_cpu": 0.61,
+   "sessions": [
+    {"worktree": "ethaae/auditor-ux", "project": "ethaae", "status": "working", "title": "✳ ΕΘΑΑΕ auditor dashboard", "pane_id": "%4", "agent_kind": "claude", "session": "agents-ethaae"},
+    {"worktree": "nixed", "project": "nixed", "status": "waiting", "title": "✳ S3 clones", "pane_id": "%5", "agent_kind": "claude", "session": "agents-nixed"}
+   ]},
+  {"host": "box3", "guest": "agentvm-box3", "ip": "192.168.124.51", "local": false, "ok": false, "error": "no answer in 6 s",
+   "out": "unreachable: no answer in 6 s", "veto": null, "free_mib": null, "psi_some60": null, "psi_full60": null, "load_per_cpu": null}
+ ]
+}

@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# claudes on the laptop: a person's start on whichever host the pick chooses, the view switched to it (fleet claudes;
+# a guest's own claudes is nixed's, and starts there). `claudes --help` for the flags.
+exec fleet claudes "$@"

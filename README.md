@@ -171,7 +171,7 @@ tmux                                  # then prefix I installs the plugins
 | `prefix h/j/k/l`, `"`, `%`, `c`, `r` | as before: vi pane moves, splits and windows in the current directory, reload |
 
 tmux-resurrect saves every 15 minutes (continuum) and the laptop restores the last save when its tmux server
-starts. Saves leave out the `fleet` and `fleet-*` sessions (a hook in `tmux.conf`; a restore would merge into a
+starts. Saves leave out the `fleet`, `fleet-*` and `fleet/*` sessions (a hook in `tmux.conf`; a restore would merge into a
 fleet session already up), and `ssh` panes are not restored anyway (resurrect's default): fleet rebuilds its own
 session (below).
 
@@ -198,29 +198,50 @@ find ~/.config/agent-deck ~/.local/bin -maxdepth 1 -xtype l -lname '*dotfiles/ag
 rm -rf ~/.local/bin/agent-deck ~/.config/agent-deck   # deck itself and its config, if you keep no use for them
 ```
 
-`prefix r` restyles everything already open. A session an older fleet built (its `deck` or `overview` window) is
-rebuilt in the new layout by
+`prefix r` restyles everything already open. A session an older fleet built (its `deck` or `overview` window, or a
+window per guest) is rebuilt in the new layout by
 running `fleet` once, from outside that session (from inside it, `fleet` says so and stops: detach first, or run it
 in another session). If a reload leaves stale styling behind, `tmux kill-server` starts clean;
 resurrect brings your own sessions back, and `fleet` rebuilds its own.
 
-Running it: `fleet` on the laptop (every host in `~/.config/fleet/hosts`), `fleet --local` on a host (that host's
-guests only), and `fleet doctor` says what is missing when something doesn't show. Details in *fleet* below.
+Running it: `fleet` on the laptop (every host in `~/.config/fleet/hosts`), `fleet --local` on a host (every host
+too, from that host's guest), `claudes` on the laptop to start a session wherever there is room, and `fleet doctor`
+says what is missing when something doesn't show. Details in *fleet* below.
 
-### fleet: every agent session in one tmux session
+### fleet: every host's agents in one tmux tree
 
-`fleet` (`tmux/dot-local/bin/fleet`) attaches each microVM guest's own `agents` tmux session over ssh, where
-agent-methodology's sessions run on [workmux](https://github.com/raine/workmux), a window per agent. The session
-opens on its window `dashboard`, workmux's dashboard of every agent: Enter (or 1–9) on one goes to its window, and
-`C-b w` comes back. fleet makes that window when it isn't there, and restarts the dashboard after each jump, which
-ends it.
+agent-methodology's sessions run in the microVM guests on [workmux](https://github.com/raine/workmux), a window per
+agent, in a tmux session per project, `agents-<project>`, beside the home session `agents` (its dashboard and the
+windows outside a project). Placement (`methodology hosts --pick`) puts a session on whichever host has the most free
+memory, so a project's agents can be on several hosts. `fleet` (`tmux/dot-local/bin/fleet`) shows them all as one
+tree, whatever host they run on:
 
-- **One guest, one tmux.** On a host (`fleet --local`: its one guest) or with `fleet attach <guest>`, the guest's tmux
-  is attached straight from your terminal. Run it from a terminal outside tmux: inside one, the guest's nests in it
-  (fleet says so).
-- **Several guests** (the laptop: nixos's `agentvm-repos`, thinkcentre's `agentvm-thinkrepos`): a tmux session
-  `fleet` with a window per guest, each attaching its guest. Two guests are two tmux servers on two machines, so
-  here the guest's tmux nests in fleet's: `C-a` is fleet's, `C-b` the guest's.
+- a session `fleet`: a window `dashboard`, every host's state (free memory, memory pressure, load, or unreachable) and
+  every agent, grouped by project, with its host, status, kind and task, asked again every 15 s (Enter: now); and a
+  window `home · <host>` per host, that guest's `agents` session, on workmux's dashboard (Enter on an agent goes to
+  its window there);
+- a session `fleet/<project>` per project, with a window `<project> · <host>` for each host where it has agents:
+  that guest's `agents-<project>` session, attached over ssh. Its tab row and `C-b w` are that project's agents on
+  that host.
+
+So `C-a w` is the tree of every project and host, and `C-a s` the projects. A window comes when its project gets an
+agent on that host (at the dashboard's next ask) and goes when its guest session ends. The list comes from one
+guest's `methodology hosts --json` (the one that answered last, else each in turn), which asks every host's guest;
+a host down is listed as unreachable and keeps its windows, which attach again once it answers. Two guests are two
+tmux servers on two machines, so the guest's tmux nests in fleet's: `C-a` is fleet's, `C-b` the guest's.
+
+- **One guest, one tmux.** With `fleet attach <guest>`, or `fleet` where there is one guest and no other host, the
+  guest's tmux is attached straight from your terminal. Run it from a terminal outside tmux: inside one, the guest's
+  nests in it (fleet says so).
+- **On a host**, `fleet --local` builds the same tree as session `fleet-<host>`, from that host's guest. A host
+  trusts only its own guests, so it reaches another host's guest through its own (`ssh` from there; the guests trust
+  each other): no key or route to set up.
+- **`claudes` on the laptop** (`tmux/dot-local/bin/claudes`, `fleet claudes`): in `~/repos/<repo>`, or with
+  `--repo <repo>`, it runs the pick in a guest, starts the session in the chosen guest's clone of the repo as that
+  guest's own `claudes` would, and switches this terminal to its window (`<repo> · <host>`, on the new agent).
+  `--host <name>` picks the host; `--unattended` starts it and shows nothing, as in a guest; the rest of `methodology
+  next`'s flags (`--attended`, `--agent`, `--model`, `--artifact`, the prompt) go through. A guest whose
+  agent-methodology predates `@@pane` (#298) starts it but can't say where: the dashboard lists it.
 
 The hosts are in `~/.config/fleet/hosts` (one ssh destination per line, from this package).
 
@@ -270,14 +291,18 @@ CONF
 ```
 
 Then `fleet doctor`, which names the first thing missing: `tmux`, `jq` and `ssh` here, each host's ssh, the tailnet
-route to each guest, and each guest's ssh with tmux there (a guest ssh that fails shows ssh's own reason). Guest ssh always adds `StrictHostKeyChecking=accept-new`; `AGENTVM_KEY=<file>` makes it add `-i <file>`
+route to each guest, each guest's ssh with tmux there (a guest ssh that fails shows ssh's own reason), and which guest
+answers `methodology hosts --json`, with every host's state; under `--local`, each other host's guest through this
+host's. Guest ssh always adds `StrictHostKeyChecking=accept-new`; `AGENTVM_KEY=<file>` makes it add `-i <file>`
 too. On a host, `fleet --local` uses that host's `~/.agentvm/keys/id_ed25519` by itself: nothing to set up there.
 
 | | |
 |---|---|
-| `fleet` | the only guest attached from this terminal; with several, start the session if needed, then attach (or switch to it from inside tmux) |
+| `fleet` | start the session if needed, then attach (or switch to it from inside tmux), on the dashboard; the one guest of one host attached straight |
 | `fleet attach <guest>` | that guest, attached from this terminal |
-| a guest's window | named after the guest: its `agents` tmux session, attached over ssh, on `dashboard`. `C-b` is the guest's tmux there: its bar lists the agents' windows (with workmux's status icons, and `UNATTENDED` on an unattended one), `C-b w` picks one from the tree of projects, `C-b d` comes back to a line that attaches again at Enter or in 15 s (also after a dropped link). A host that was down at the start gets a window named after it, which attaches its guest once it answers. A window you closed comes back after `tmux kill-session -t fleet` and `fleet` |
+| `claudes [--repo R] [--host H] …` | a session where the pick says, this terminal switched to it |
+| a project's window | `<project> · <host>`: that guest's `agents-<project>` session, attached over ssh. `C-b` is the guest's tmux there: its bar lists the project's agents (with workmux's status icons, and `UNATTENDED` on an unattended one), `C-b w` picks one, `C-b d` comes back to a line that attaches again at Enter or in 15 s (also after a dropped link or a host down). It closes when that session ends there; a window you closed comes back at the dashboard's next ask |
+| `C-a w` | the tree: `fleet` (dashboard, each host's home), then each project and its hosts |
 | `fleet ls`, `fleet doctor`, `fleet help` | guests, the checks, the rest |
 
 Your own panes show their command and directory on their border; the focused pane's border is blue. The theme is

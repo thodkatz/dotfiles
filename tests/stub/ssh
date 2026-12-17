@@ -14,8 +14,32 @@ cmd="$*"
 # a guest that trusts only the agentvm key, which ~/.ssh/config doesn't name: only an ssh given -i gets in
 [ ! -e "$fx/needkey-$dest" ] || [ -n "$I" ] || { echo "agentvm@$dest: Permission denied (publickey,keyboard-interactive)." >&2; exit 255; }
 case $cmd in
+  # a guest's own ssh to another guest (fleet --local, through its own guest): that one's answer, as it would give it
+  'ssh '*) eval "set -- $cmd"; shift; echo "nested $dest -> $*" | tr '\n' ' ' >> "$fx/ssh.log"; echo >> "$fx/ssh.log"
+           [ ! -e "$fx/nonested-$dest" ] || { echo "agentvm@x: Permission denied (publickey)." >&2; exit 255; }
+           exec "$0" "$@" ;;
+  # the attach first: its script's comments name other commands
+  *'tmux -u attach'*)
+    s=$(sed -n "s/^s=//p" <<<"$cmd" | head -n 1)
+    if [ -e "$fx/gone-$dest-$s" ]; then echo "$s on $dest is gone: its agents ended"; exit 3; fi
+    exec sleep 600 ;;
   'cat /etc/agentvm/projects.json') [ ! -e "$fx/slow-$dest" ] || sleep 2; cat "$fx/projects-$dest.json" ;;
-  *'tmux -u attach -t =agents'*) exec sleep 600 ;;
+  *'methodology hosts --json'*)
+    [ ! -e "$fx/nomethodology-$dest" ] || { echo "bash: methodology: command not found" >&2; exit 127; }
+    if [ -e "$fx/single-$dest" ]; then
+      echo '{"me": null, "hosts": [{"ok": true, "local": true, "sessions": [{"project": "solo", "session": "agents-solo", "pane_id": "%1", "status": "working", "agent_kind": "claude", "title": "alone"}]}]}'
+    else
+      jq --arg ip "$dest" '(.hosts[] | select(.ip == $ip) | .host) as $me | .me = $me | .hosts |= map(.local = (.ip == $ip))' "$fx/hosts.json"
+    fi ;;
+  *'methodology hosts --pick'*)
+    if [ -e "$fx/pick-error" ]; then echo '{"error": "--host nope: no such host in the pool (nixos, thinkcentre, box3)", "hosts": []}'; exit 1; fi
+    cat "$fx/pick.json" ;;
+  *'methodology next'*)
+    echo "Started a session in /workspace/nixed, attended."
+    [ -e "$fx/nopane" ] || [[ $cmd == *--unattended* ]] || echo "@@pane %7"
+    echo "It waits in agents-nixed:nixed-5 on $dest (from laptop)."
+    exit "$(cat "$fx/next-exit" 2>/dev/null || echo 0)" ;;
+  *'tmux select-window -t'*) [ ! -e "$fx/panegone" ] || exit 1; echo agents-nixed ;;
   true|'command -v tmux') [ ! -e "$fx/notmux-$dest" ] ;;
   *) echo "stub ssh: unexpected command: $cmd" >&2; exit 1 ;;
 esac
