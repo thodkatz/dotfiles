@@ -273,7 +273,18 @@ wait_log() {
   cd "$BATS_TEST_TMPDIR"
   FLEET_REPOS=$BATS_TEST_TMPDIR/repos run "$FLEET" claudes "x"
   [ "$status" -eq 1 ]
-  [[ "$output" == "fleet: claudes: which repo? Run it in $BATS_TEST_TMPDIR/repos/<repo>, or claudes --repo <repo>" ]]
+  [[ "$output" == "fleet: claudes: which repo? Run it in a git checkout or in $BATS_TEST_TMPDIR/repos/<repo>, or claudes --repo <repo>" ]]
+}
+
+@test "claudes: in a git checkout anywhere (the laptop's ~/repos/personal), the repo is its main checkout's folder" {
+  git init -q "$BATS_TEST_TMPDIR/personal/selfhosted"
+  git -C "$BATS_TEST_TMPDIR/personal/selfhosted" commit -q --allow-empty -m x
+  git -C "$BATS_TEST_TMPDIR/personal/selfhosted" worktree add -q "$BATS_TEST_TMPDIR/personal/selfhosted/.claude/worktrees/w"
+  mkdir -p "$BATS_TEST_TMPDIR/personal/selfhosted/.claude/worktrees/w/docs"
+  cd "$BATS_TEST_TMPDIR/personal/selfhosted/.claude/worktrees/w/docs"
+  FLEET_REPOS=$BATS_TEST_TMPDIR/repos FLEET_HOSTNAME=laptop run "$FLEET" claudes --unattended "go"
+  [ "$status" -eq 0 ]
+  grep -q 'cd /workspace/selfhosted && AGENT_PLACED_FROM=laptop methodology next --unattended go' "$FLEET_FIXTURES/ssh.log"
 }
 
 @test "claudes: a pick that fails is said, nothing started; a start that names no pane switches nothing" {

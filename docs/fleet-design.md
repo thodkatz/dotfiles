@@ -150,7 +150,9 @@ guest session, so the laptop's own windows never pull each other's view.
 ## claudes
 
 `claudes` (`tmux/dot-local/bin/claudes`) runs `fleet claudes`: a person's start, placed. The repo is `--repo R`,
-else the folder under `FLEET_REPOS` (`~/repos`) the cwd is in.
+else the main checkout's folder of the git checkout the cwd is in (a worktree's too; the laptop's clones sit under
+`~/repos/personal`, so a folder of `~/repos` alone named `personal`), else the folder under `FLEET_REPOS` (`~/repos`)
+the cwd is in.
 1. The pick, on the guest asked first (D15): `methodology hosts --pick --repo R [--origin <its clone's>] [--host H]
    --json`. An error ends it, said; no host chosen (one host) is the guest asked.
 2. The start, in the chosen guest: `cd /workspace/R && AGENT_PLACED_FROM=<this machine> methodology next <the rest>`,

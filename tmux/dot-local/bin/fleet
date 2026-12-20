@@ -464,7 +464,8 @@ CLAUDES_USAGE='usage: claudes [--repo R] [--host H] [--attended | --unattended] 
 # (methodology hosts --pick, agent-methodology), the start in the chosen guest's clone of the repo, as a guest's own
 # claudes would (methodology next, AGENT_PLACED_FROM: it shows nothing there), and this terminal is switched to the
 # window of its project and host, on its agent's window (its @@pane). --unattended's is started and shown nowhere, as a
-# guest's own. The repo: --repo, else the folder of ~/repos (FLEET_REPOS) the cwd is in; the guest's main checkout of it,
+# guest's own. The repo: --repo, else the main checkout's folder of the git checkout the cwd is in, else the folder of
+# ~/repos (FLEET_REPOS) the cwd is in; the guest's main checkout of it,
 # which the chosen guest clones first when it has none, and fetches (methodology clones --ensure, from the origin the
 # pick names: nixed's any-host S3, so the start is the forge's current state)
 cmd_claudes() {
@@ -483,10 +484,16 @@ cmd_claudes() {
     shift
   done
   if [ -z "$repo" ]; then
-    root=$(realpath -m "${FLEET_REPOS:-$HOME/repos}"); cwd=$(pwd -P)
-    case $cwd/ in "$root"/?*) repo=${cwd#"$root"/}; repo=${repo%%/*} ;; esac
+    # in a git checkout, its main checkout's folder (a worktree's too, wherever the clones sit: the laptop's are under
+    # ~/repos/personal); else the folder of FLEET_REPOS the cwd is in
+    if cwd=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+      repo=$(basename "$(dirname "$cwd")")
+    else
+      root=$(realpath -m "${FLEET_REPOS:-$HOME/repos}"); cwd=$(pwd -P)
+      case $cwd/ in "$root"/?*) repo=${cwd#"$root"/}; repo=${repo%%/*} ;; esac
+    fi
   fi
-  [ -n "$repo" ] || die "claudes: which repo? Run it in $(realpath -m "${FLEET_REPOS:-$HOME/repos}")/<repo>, or claudes --repo <repo>"
+  [ -n "$repo" ] || die "claudes: which repo? Run it in a git checkout or in $(realpath -m "${FLEET_REPOS:-$HOME/repos}")/<repo>, or claudes --repo <repo>"
   case $repo in */*|.*) die "claudes: no repo $repo" ;; esac
   local why0; why0=$(source_missing); [ -z "$why0" ] || die "$why0"
   # the pick, on the first guest that answers; its origin from its own clone, when it has one

@@ -236,8 +236,8 @@ tmux servers on two machines, so the guest's tmux nests in fleet's: `C-a` is fle
 - **On a host**, `fleet --local` builds the same tree as session `fleet-<host>`, from that host's guest. A host
   trusts only its own guests, so it reaches another host's guest through its own (`ssh` from there; the guests trust
   each other): no key or route to set up.
-- **`claudes` on the laptop** (`tmux/dot-local/bin/claudes`, `fleet claudes`): in `~/repos/<repo>`, or with
-  `--repo <repo>`, it runs the pick in a guest, starts the session in the chosen guest's clone of the repo as that
+- **`claudes` on the laptop** (`tmux/dot-local/bin/claudes`, `fleet claudes`): in a checkout of a repo (anywhere: its main checkout's
+  folder names it, as `~/repos/personal/<repo>`), or with `--repo <repo>`, it runs the pick in a guest, starts the session in the chosen guest's clone of the repo as that
   guest's own `claudes` would, and switches this terminal to its window (`<repo> · <host>`, on the new agent).
   `--host <name>` picks the host; `--unattended` starts it and shows nothing, as in a guest; the rest of `methodology
   next`'s flags (`--attended`, `--agent`, `--model`, `--artifact`, the prompt) go through. A guest whose
