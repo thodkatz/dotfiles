@@ -39,7 +39,18 @@ case $cmd in
     [ -e "$fx/nopane" ] || [[ $cmd == *--unattended* ]] || echo "@@pane %7"
     echo "It waits in agents-nixed:nixed-5 on $dest (from laptop)."
     exit "$(cat "$fx/next-exit" 2>/dev/null || echo 0)" ;;
-  *'tmux select-window -t'*) [ ! -e "$fx/panegone" ] || exit 1; echo agents-nixed ;;
+  # the agent's window current in its session (claudes, the dashboard's pick): its session, from hosts.json by guest
+  # and pane (%7, claudes' new one, isn't there yet: agents-nixed)
+  *'tmux select-window -t'*)
+    p=$(sed -n 's/.*select-window -t \(%[0-9]*\).*/\1/p' <<<"$cmd")
+    [ ! -e "$fx/panegone" ] && [ ! -e "$fx/panegone-$dest$p" ] || { echo "can't find pane: $p" >&2; exit 1; }
+    echo "select $dest $p" >> "$fx/selected"
+    s=$(jq -r --arg ip "$dest" --arg p "$p" '.hosts[] | select(.ip == $ip) | .sessions[]? | select(.pane_id == $p) | .session' "$fx/hosts.json" | head -n 1)
+    echo "${s:-agents-nixed}" ;;
+  *'tmux capture-pane -p -e -t'*)
+    p=$(sed -n 's/.*capture-pane -p -e -t \(%[0-9]*\).*/\1/p' <<<"$cmd")
+    [ ! -e "$fx/panegone-$dest$p" ] || { echo "can't find pane: $p" >&2; exit 1; }
+    printf 'screen of %s on %s\nits last line\n\n\n' "$p" "$dest" ;;
   true|'command -v tmux') [ ! -e "$fx/notmux-$dest" ] ;;
   *) echo "stub ssh: unexpected command: $cmd" >&2; exit 1 ;;
 esac

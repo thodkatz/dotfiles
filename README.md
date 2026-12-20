@@ -216,9 +216,13 @@ windows outside a project). Placement (`methodology hosts --pick`) puts a sessio
 memory, so a project's agents can be on several hosts. `fleet` (`tmux/dot-local/bin/fleet`) shows them all as one
 tree, whatever host they run on:
 
-- a session `fleet`: a window `dashboard`, every host's state (free memory, memory pressure, load, or unreachable) and
-  every agent, grouped by project, with its host, status, kind and task, asked again every 15 s (Enter: now); and a
-  window per host, named for it (`nixos`, `thinkcentre`), that guest's `agents` session, on workmux's dashboard (Enter on an agent goes to
+- a session `fleet`: a window `dashboard`, an fzf list of every agent on every host, one line each (project, host,
+  status in colour, task), under a header of each host's state (free memory, memory pressure, load, or unreachable).
+  Arrows move, typing filters (by project, host, status or task), and the pane below shows the selected agent's last
+  lines, read from its guest. **Enter lands on the agent:** this terminal switches to its `<project> · <host>` window
+  and the guest to that agent's window, so you move by agent, whatever host it runs on. The list is asked again every
+  15 s and at `ctrl-r`; an unreachable host's agents aren't listed, and an agent gone or a host down since the last ask
+  is said when you pick it. And a window per host, named for it (`nixos`, `thinkcentre`), that guest's `agents` session, on workmux's dashboard (Enter on an agent goes to
   its window there);
 - a session `fleet/<project>` per project, with a window `<project> · <host>` for each host where it has agents:
   that guest's `agents-<project>` session, attached over ssh. Its tab row and `C-b w` are that project's agents on
@@ -290,7 +294,8 @@ Host 192.168.123.*
 CONF
 ```
 
-Then `fleet doctor`, which names the first thing missing: `tmux`, `jq` and `ssh` here, each host's ssh, the tailnet
+Then `fleet doctor`, which names the first thing missing: `tmux`, `jq`, `ssh` and fzf (0.74 or newer, for the
+dashboard's `every` event) here, each host's ssh, the tailnet
 route to each guest, each guest's ssh with tmux there (a guest ssh that fails shows ssh's own reason), and which guest
 answers `methodology hosts --json`, with every host's state; under `--local`, each other host's guest through this
 host's. Guest ssh always adds `StrictHostKeyChecking=accept-new`; `AGENTVM_KEY=<file>` makes it add `-i <file>`
@@ -299,6 +304,7 @@ too. On a host, `fleet --local` uses that host's `~/.agentvm/keys/id_ed25519` by
 | | |
 |---|---|
 | `fleet` | start the session if needed, then attach (or switch to it from inside tmux), on the dashboard; the one guest of one host attached straight |
+| the dashboard | `fleet`'s first window: every host's agents. Arrows or typing pick one, `Enter` goes to it (its `<project> · <host>` window, on that agent), `ctrl-r` asks the hosts now (else every 15 s), `Esc` clears the filter |
 | `fleet attach <guest>` | that guest, attached from this terminal |
 | `claudes [--repo R] [--host H] …` | a session where the pick says, this terminal switched to it |
 | a project's window | `<project> · <host>`: that guest's `agents-<project>` session, attached over ssh. `C-b` is the guest's tmux there: its bar lists the project's agents (with workmux's status icons, and `UNATTENDED` on an unattended one), `C-b w` picks one, `C-b d` comes back to a line that attaches again at Enter or in 15 s (also after a dropped link or a host down). It closes when that session ends there; a window you closed comes back at the dashboard's next ask |

@@ -8,9 +8,10 @@ and why it waits. The PR that fixes an item deletes its line.
 Due soon: what someone said to do next, and what waits on the user. Keep it short.
 
 <!-- - <item> — from <investigation / review / handoff>; <waits on the user: what> | <due: why soon>. -->
-- fleet's layout F and the laptop's `claudes` (nixed's any-host S2b): on the laptop, a pull and `stow -R tmux`, then
-  `fleet doctor`, `fleet` (the dashboard, `C-a w` across hosts) and `claudes --repo <r> "<prompt>"` switching to the
-  new agent; `fleet --local doctor` on each host. Handed over as a throwaway script by S2b's session; waits on the user.
+- fleet's dashboard as an fzf list that lands on the agent (nixed's any-host S2c, Clarification 32): on the laptop, a
+  pull, `fleet doctor` (fzf 0.74+), `tmux kill-session -t fleet` and `fleet`, then pick an agent on each host and land
+  on it; `fleet --local` on a host the same. Handed over as a throwaway script in nixed's main checkout by S2c's
+  session; waits on the user, who also judges whether it looks good (else workmux's dashboard, Clarification 32).
 - Claude Code's status line after PR #14, now that agent-methodology#177 (the hook that runs the renderer) has
   merged. A session: check `claude/dot-config/agent-methodology/statusline-render` against the hook as merged
   (`AGENT_STATUSLINE_RENDER`, the path `~/.config/agent-methodology/statusline-render`, `AGENT_SL_PLAIN`, `AGENT_SL_CTX`,
@@ -35,6 +36,9 @@ Due soon: what someone said to do next, and what waits on the user. Keep it shor
 ## Unscheduled
 
 <!-- - <item> — from <PR #n / review thread / spec Inputs for>, waits because <reason>. -->
+- `tests/statusline.bats`' two "without claude-powerline" tests fail where claude-powerline sits in bash's own
+  directory (a guest with it system-wide: `/run/current-system/sw/bin`): `NO_PL_PATH` drops that directory, and bash
+  with it (exit 127). Seen in agentvm-repos, 2026-12-20, on master too — from S2c's session; waits: not S2c's.
 - Spinner verbs for Claude Code (`spinnerVerbs` in the settings), offered to the user with the status line and not asked
   for — from PR #14's handoff; waits on the user: whether they want them.
 - Two gotchas in `docs/knowledge/claude-code-appearance.md` belong in agent-methodology's `tooling-gotchas.md`, being
