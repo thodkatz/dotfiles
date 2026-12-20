@@ -218,7 +218,7 @@ tree, whatever host they run on:
 
 - a session `fleet`: a window `dashboard`, every host's state (free memory, memory pressure, load, or unreachable) and
   every agent, grouped by project, with its host, status, kind and task, asked again every 15 s (Enter: now); and a
-  window `home · <host>` per host, that guest's `agents` session, on workmux's dashboard (Enter on an agent goes to
+  window per host, named for it (`nixos`, `thinkcentre`), that guest's `agents` session, on workmux's dashboard (Enter on an agent goes to
   its window there);
 - a session `fleet/<project>` per project, with a window `<project> · <host>` for each host where it has agents:
   that guest's `agents-<project>` session, attached over ssh. Its tab row and `C-b w` are that project's agents on

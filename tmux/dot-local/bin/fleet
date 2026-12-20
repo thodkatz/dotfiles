@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # fleet: every agent session on the microVM guests of every host, in one tmux session tree (layout F). The list comes
 # from one guest's `methodology hosts --json` (agent-methodology; nixed's docs/work/any-host.md, S2b): a session
-# `fleet` with a `dashboard` window listing every host's agents and a `home · <host>` window per host (that guest's own
+# `fleet` with a `dashboard` window listing every host's agents and a window per host named for it (that guest's own
 # `agents` tmux session), and a session `fleet/<project>` per project with a window `<project> · <host>` per host where
 # it has agents, attaching that guest's `agents-<project>` session over ssh. `C-a w` is then one tree of projects and
 # hosts. The hosts are ~/.config/fleet/hosts; with --local, this host's guest, which reaches the others. `fleet
@@ -26,8 +26,8 @@ fi
 mux_dir() { [ ${#MUX_OPTS[@]} = 0 ] || { mkdir -p "$STATE/ssh" && chmod 700 "$STATE/ssh"; }; }
 LOCAL=0
 # The layout this fleet builds, @fleet-booted-<session>'s value: `fleet` rebuilds a session another one built (an
-# older fleet's window per guest) or resurrect restored (no marker).
-LAYOUT=f
+# older fleet's window per guest, or f's `home · <host>` names) or resurrect restored (no marker).
+LAYOUT=f2
 # How often the dashboard asks again, and syncs the windows to the answer (s)
 REFRESH=${FLEET_REFRESH:-15}
 # A guest that reaches another, under --local: the host trusts only its own guests, which trust each other
@@ -223,14 +223,14 @@ via_for() { if [ "$LOCAL" = 1 ] && [ "$1" != true ]; then echo "$ASKER"; else ec
 # The window attaching guest session $2 of host $1: its id, nothing when there is none
 window_of() { tmx list-windows -a -F '#{window_id}	#{@fleet-target}' 2>/dev/null | awk -F'\t' -v k="$1 $2" '$2 == k { print $1; exit }'; }
 
-# ensure_window <host> <ip> <guest session> <via>: the window attaching it, made when missing: `home · <host>` in the
+# ensure_window <host> <ip> <guest session> <via>: the window attaching it, made when missing: `<host>` in the
 # fleet session for the home `agents`, else `<project> · <host>` in the project's session, `<fleet>/<project>`, made
 # when missing (a client on it when its last window closes goes to the session before, not out)
 ensure_window() {
   local host=$1 ip=$2 gs=$3 via=$4 base s n p cmd
   [ -z "$(window_of "$host" "$gs")" ] || return 0
   base=$(default_session)
-  if [ "$gs" = agents ]; then s=$base n="home · $host"; else s="$base/${gs#agents-}" n="${gs#agents-} · $host"; fi
+  if [ "$gs" = agents ]; then s=$base n=$host; else s="$base/${gs#agents-}" n="${gs#agents-} · $host"; fi
   cmd=$(self_cmd _attach "$host" "$ip" "$gs" "$via")
   if tmx has-session -t "=$s" 2>/dev/null; then
     p=$(tmx new-window -d -a -t "=$s:{end}" -n "$n" -P -F '#{pane_id}' "$cmd") || return 1
@@ -391,7 +391,7 @@ cmd_doctor() {
 # gone there (its agents ended): the window closes with it. There `C-b` is the guest's tmux (`C-b d` comes back here).
 cmd__attach() {
   local host=$1 ip=$2 gs=${3:-agents} via=${4:--} rc label
-  if [ "$gs" = agents ]; then label="home · $host"; else label="${gs#agents-} · $host"; fi
+  if [ "$gs" = agents ]; then label=$host; else label="${gs#agents-} · $host"; fi
   while :; do
     gssh tty "$ip" "$via" "$(attach_script "$gs")"; rc=$?
     [ "$rc" != 3 ] || exit 0
@@ -531,7 +531,7 @@ usage: fleet [--local] [command]
 
   (none), attach [GUEST]
                 the fleet session, started if needed: a dashboard of every
-                host's agents, a window per host (home · <host>) and a session
+                host's agents, a window per host (<host>) and a session
                 per project with a window per host (<project> · <host>); a
                 GUEST named, or the one guest of one host: its tmux, attached
                 from this terminal

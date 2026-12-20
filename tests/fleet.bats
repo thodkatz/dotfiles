@@ -55,15 +55,15 @@ wait_log() {
 
 # --- the session (layout F) --------------------------------------------------
 
-@test "up: a dashboard, a home window per host, and a session per project with a window per host where it has agents" {
+@test "up: a dashboard, a window per host, and a session per project with a window per host where it has agents" {
   run "$FLEET" up
   [ "$status" -eq 0 ]
   run fwins
-  [ "$output" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|home · nixos|nixos agents' 'fleet|home · thinkcentre|thinkcentre agents' \
-    'fleet|home · box3|box3 agents' 'fleet/ethaae|ethaae · thinkcentre|thinkcentre agents-ethaae' \
+  [ "$output" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|nixos|nixos agents' 'fleet|thinkcentre|thinkcentre agents' \
+    'fleet|box3|box3 agents' 'fleet/ethaae|ethaae · thinkcentre|thinkcentre agents-ethaae' \
     'fleet/everse|everse · nixos|nixos agents-everse' 'fleet/nixed|nixed · nixos|nixos agents-nixed' \
     'fleet/nixed|nixed · thinkcentre|thinkcentre agents-nixed')" ]
-  [ "$(t show -gv @fleet-booted-fleet)" = f ]
+  [ "$(t show -gv @fleet-booted-fleet)" = f2 ]
   [ "$(t show -t =fleet: -v @fleet-mode)" = remote ]
   [ "$(t show -t =fleet/nixed: -v detach-on-destroy)" = previous ]
   # the asker was the first guest that answered, once
@@ -160,7 +160,7 @@ wait_log() {
   "$FLEET" up
   ! t list-windows -t =fleet -F '#W' | grep -qx mine || false
   ! t list-windows -t =fleet/nixed -F '#W' | grep -qx mine2 || false
-  [ "$(t show -gv @fleet-booted-fleet)" = f ]
+  [ "$(t show -gv @fleet-booted-fleet)" = f2 ]
   # resurrect's (no marker)
   t new-window -d -t =fleet: -n mine 'sleep 600'
   t set -gu @fleet-booted-fleet
@@ -183,7 +183,7 @@ wait_log() {
   [ "$status" -eq 0 ]
   run fwins
   [[ "$output" == *'fleet-nixos/nixed|nixed · thinkcentre|thinkcentre agents-nixed'* ]]
-  [[ "$output" == *'fleet-nixos|home · nixos|nixos agents'* ]]
+  [[ "$output" == *'fleet-nixos|nixos|nixos agents'* ]]
   [ "$(t show -t =fleet-nixos: -v @fleet-mode)" = local ]
   ! grep -q 'theo@' "$FLEET_FIXTURES/ssh.log"
   # its own guest straight, thinkcentre's through it, each with a terminal
@@ -254,7 +254,7 @@ wait_log() {
   grep -q "agentvm@192.168.123.51 tmux select-window -t %7 && tmux display -p -t %7" "$FLEET_FIXTURES/ssh.log"
   # its window, the current one of its project's session (a real client's would be switched there: none here)
   [ "$(t display -p -t =fleet/nixed: '#W')" = 'nixed · thinkcentre' ]
-  [ "$(t show -gv @fleet-booted-fleet)" = f ]
+  [ "$(t show -gv @fleet-booted-fleet)" = f2 ]
 }
 
 @test "claudes: a pick that names an origin: the chosen guest clones the repo when it lacks it, and fetches, before the start" {
