@@ -440,15 +440,17 @@ cmd_up() {
     # The marker lives as long as the server: a session without it was
     # restored by resurrect into a new server, untagged, so rebuild it.
     [ "$(tmx show -gv "@fleet-booted-$s" 2>/dev/null)" != "$LAYOUT" ] || return 0
-    if [ -n "${TMUX:-}" ]; then
-      case $(tmx display -p '#S' 2>/dev/null) in
-        "$s"|"$s"/*) die "$s is from an older fleet and is rebuilt, which would end this pane: run fleet from another session, or detach first" ;;
-      esac
-    fi
-    while read -r x; do
-      case $x in "$s"|"$s"/*) tmx kill-session -t "=$x" ;; esac
-    done < <(tmx list-sessions -F '#S' 2>/dev/null)
   fi
+  if [ -n "${TMUX:-}" ]; then
+    case $(tmx display -p '#S' 2>/dev/null) in
+      "$s"|"$s"/*) die "$s is from an older fleet and is rebuilt, which would end this pane: run fleet from another session, or detach first" ;;
+    esac
+  fi
+  # the session and any project sessions an older layout made (f2's `<session>/<project>`, left behind when its session
+  # was killed by hand)
+  while read -r x; do
+    case $x in "$s"|"$s"/*) tmx kill-session -t "=$x" ;; esac
+  done < <(tmx list-sessions -F '#S' 2>/dev/null)
   local why; why=$(source_missing); [ -z "$why" ] || die "$why"
   echo "fleet: discovering guests..." >&2
   [ -n "$(guests)" ] ||

@@ -312,6 +312,11 @@ wait_log() {
   ! t list-windows -t =fleet -F '#W' | grep -qx mine || false
   ! t has-session -t =fleet/nixed 2>/dev/null || false
   [ "$(t show -gv @fleet-booted-fleet)" = f3 ]
+  # f2's project sessions left behind by a session killed by hand: gone at the next start
+  t kill-session -t =fleet
+  t new-session -d -s fleet/everse -n old 'sleep 600'
+  "$FLEET" up
+  ! t has-session -t =fleet/everse 2>/dev/null || false
   # resurrect's (no marker)
   t new-window -d -t =fleet: -n mine 'sleep 600'
   t set -gu @fleet-booted-fleet
