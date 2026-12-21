@@ -15,8 +15,8 @@ set -uo pipefail
 primary_rank=(PHL LEN)   # makers, the primary first: PHL Philips, LEN Lenovo (ThinkVision); unlisted ones come last
 # the maker of a monitor that stands vertically, and the way it is turned (if it comes out upside down: left)
 declare -A rotate=([LEN]=right [DEL]=right)   # the Dell: right, left came out upside down (2026-11-28)
-# the wallpapers: the portrait one from the wallpapers package, the landscape one dwm's (it set it before, 2026-12-01)
-landscape=$HOME/repos/personal/dwm/best_wallpaper_jazz_2.png
+# the wallpapers, from the wallpapers package
+landscape=$HOME/.local/share/wallpapers/jazz.png
 portrait=$HOME/.local/share/wallpapers/musashi.jpg
 dry=; [ "${1:-}" = -n ] && dry=1
 

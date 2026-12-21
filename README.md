@@ -125,9 +125,9 @@ ThinkVision primary and the Dell in portrait). The outputs' names change with th
 are told by their EDID maker (`PHL`, `LEN`, `DEL`): `primary_rank` in the script orders the makers for the primary,
 `rotate` names the ones standing vertically and their turn (`right`; if one comes out upside down, `left`). Every
 other output is switched off. Then it sets the wallpaper with `feh` (`sudo pacman -S feh`): a screen in portrait gets
-`~/.local/share/wallpapers/musashi.jpg` (the `wallpapers` package), every other one dwm's
-`~/repos/personal/dwm/best_wallpaper_jazz_2.png`. `screen-layout -n` prints the `xrandr` and `feh` commands without
-running them.
+`~/.local/share/wallpapers/musashi.jpg`, every other one `jazz.png` beside it. All the wallpapers live in the
+`wallpapers` package: to change one, add the image there, run `stow -t "$HOME" --dotfiles -R wallpapers` and set its path
+in the script (`landscape`, `portrait`). `screen-layout -n` prints the `xrandr` and `feh` commands without running them.
 
 ## Terminal
 

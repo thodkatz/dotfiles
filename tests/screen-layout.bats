@@ -5,7 +5,7 @@
 setup() {
   ROOT=$(cd "$BATS_TEST_DIRNAME/.." && pwd)
   export PATH="$ROOT/tests/stub:$PATH" HOME=/home/t
-  land=/home/t/repos/personal/dwm/best_wallpaper_jazz_2.png port=/home/t/.local/share/wallpapers/musashi.jpg
+  land=/home/t/.local/share/wallpapers/jazz.png port=/home/t/.local/share/wallpapers/musashi.jpg
 }
 
 layout() { XRANDR_FIXTURE=$ROOT/tests/fixtures/xrandr-$1 run "$ROOT/scripts/dot-local/bin/screen-layout" -n; }
