@@ -246,8 +246,13 @@ the guest's tmux nests in fleet's: `C-a` is fleet's, `C-b` the guest's.
   agent-methodology predates `@@pane` (#298) starts it but can't say where: the dashboard lists it.
   A repo no guest has yet is cloned in the chosen one, from the `origin` of the laptop's checkout (the one you are in,
   else `~/repos/<repo>` or `~/repos/<folder>/<repo>`): what is on the forge, not the laptop's uncommitted or unpushed
-  changes. **The laptop is never a target:** the pick is among the hosts' guests. To work on the laptop's own files, run
-  plain `claude` there.
+  changes. The pick is among the hosts' guests, never the laptop.
+- **`claudes --host laptop`** starts the session in the laptop's own microVM instead (agentvm's `agentvm-repos`, entered
+  with its `vmssh`, which starts it when it is stopped), on the laptop's own files, uncommitted changes included: in the
+  folder you are in, anywhere under `~/repos` (the VM's `/workspace`), or with `--repo <repo>` in `~/repos/<repo>` or
+  `~/repos/<folder>/<repo>`. The other flags and the prompt go through. This terminal shows the VM's tmux (`C-b`), and
+  agentvm's `vmagents` attaches it again later: `fleet` doesn't list these sessions, since the hosts can't reach that
+  VM. It needs agentvm's wrappers on `PATH` (its `vminit`). Plain `claude` runs with no VM.
 
 The hosts are in `~/.config/fleet/hosts` (one ssh destination per line, from this package).
 
@@ -309,6 +314,7 @@ too. On a host, `fleet --local` uses that host's `~/.agentvm/keys/id_ed25519` by
 | the dashboard | `fleet`'s first window: every host's agents. Arrows or typing pick one, `Enter` goes to it (its host's window, the guest's tmux there on that agent), `ctrl-r` asks the hosts now (else every 15 s), `Esc` clears the filter |
 | `fleet attach <guest>` | that guest, attached from this terminal |
 | `claudes [--repo R] [--host H] …` | a session where the pick says, this terminal switched to it |
+| `claudes --host laptop …` | a session in the laptop's own microVM, on the laptop's files; `vmagents` comes back to it |
 | a host's window | `<host>`: that host's guest's tmux, attached over ssh. `C-b` is the guest's tmux there: its bar lists a project's agents (with workmux's status icons, and `UNATTENDED` on an unattended one), `C-b s` and `C-b w` pick a project or an agent, `C-b d` comes back to a line that attaches again at Enter or in 15 s (also after a dropped link or a host down). A window you closed comes back at the dashboard's next ask |
 | `C-a w` | `fleet`'s windows: the dashboard and each host |
 | `fleet ls`, `fleet doctor`, `fleet help` | guests, the checks, the rest |

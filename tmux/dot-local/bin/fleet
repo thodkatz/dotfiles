@@ -609,7 +609,25 @@ repo_origin() {
   done
 }
 
-CLAUDES_USAGE='usage: claudes [--repo R] [--host H] [--attended | --unattended] [--agent K] [--model M] [--artifact] ["<prompt>"]'
+CLAUDES_USAGE='usage: claudes [--repo R] [--host H | --host laptop] [--attended | --unattended] [--agent K] [--model M] [--artifact] ["<prompt>"]'
+
+# claudes --host laptop: the session in this laptop's own microVM (agentvm's, whose vmssh enters it, starting it when it
+# is stopped), on the laptop's files: ~/repos (FLEET_REPOS) is /workspace there, so it starts in the folder the cwd is
+# in, or in the checkout of repo $1. The guest's own claudes does the rest, in this terminal. No pick, no fetch, and
+# not in fleet: the hosts' guests can't reach that VM.
+claudes_laptop() {
+  local repo=$1 root dir='' d; shift
+  command -v vmssh >/dev/null || die "claudes: --host laptop: no vmssh on PATH (agentvm's vminit puts it there)"
+  root=$(realpath -m "${FLEET_REPOS:-$HOME/repos}")
+  if [ -n "$repo" ]; then
+    for d in "$root/$repo" "$root"/*/"$repo"; do [ ! -e "$d/.git" ] || { dir=$d; break; }; done
+    [ -n "$dir" ] || die "claudes: --host laptop: no checkout of $repo in $root or a folder of it"
+  else
+    dir=$(pwd -P)
+    case $dir/ in "$root"/*) ;; *) die "claudes: --host laptop: $dir isn't in $root, which is all the laptop's microVM sees" ;; esac
+  fi
+  exec vmssh -c "cd $(printf %q "/workspace${dir#"$root"}") && exec claudes${*:+ $(printf '%q ' "$@")}"
+}
 
 # fleet claudes (the laptop's claudes): a person's start on whichever host the pick chooses. The pick runs in a guest
 # (methodology hosts --pick, agent-methodology), the start in the chosen guest's clone of the repo, as a guest's own
@@ -635,6 +653,8 @@ cmd_claudes() {
     esac
     shift
   done
+  case $repo in */*|.*) die "claudes: no repo $repo" ;; esac
+  if [ "$host" = laptop ] && [ "$LOCAL" != 1 ]; then claudes_laptop "$repo" ${fwd[@]+"${fwd[@]}"}; fi
   if [ -z "$repo" ]; then
     # in a git checkout, its main checkout's folder (a worktree's too, wherever the clones sit: the laptop's are under
     # ~/repos/personal); else the folder of FLEET_REPOS the cwd is in
@@ -694,7 +714,8 @@ usage: fleet [--local] [command]
                 of one host: its tmux, attached from this terminal
   claudes [--repo R] [--host H] [methodology next's flags] ["<prompt>"]
                 a session on the host the pick chooses, this terminal switched
-                to it (the laptop's `claudes` runs this)
+                to it (the laptop's `claudes` runs this); --host laptop: in
+                the laptop's own microVM, on its files, not in the fleet
   up            start the fleet session if needed (no attach)
   ls            list guests: host guest ip
   doctor        check each prerequisite, name the one that fails

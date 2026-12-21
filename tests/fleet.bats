@@ -487,6 +487,56 @@ wait_log() {
   [[ "$output" == *'fleet: claudes: methodology next on thinkcentre ended with exit 1 (above)' ]]
 }
 
+# A stub vmssh, agentvm's: it runs what it is given with /workspace as this test's repos and claudes a stub that
+# says where it is and what it got
+laptop_vm() {
+  mkdir -p "$BATS_TEST_TMPDIR/bin" "$BATS_TEST_TMPDIR/vmbin"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "in $PWD"; printf "<%s>\n" "$@"' > "$BATS_TEST_TMPDIR/vmbin/claudes"
+  cat > "$BATS_TEST_TMPDIR/bin/vmssh" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = -c ] && [ \$# = 2 ] || exit 9
+PATH=$BATS_TEST_TMPDIR/vmbin:\$PATH exec bash -c "\${2/#cd \/workspace/cd $BATS_TEST_TMPDIR/repos}"
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/bin/vmssh" "$BATS_TEST_TMPDIR/vmbin/claudes"
+  export PATH="$BATS_TEST_TMPDIR/bin:$PATH" FLEET_REPOS=$BATS_TEST_TMPDIR/repos
+}
+
+@test "claudes --host laptop: the laptop's own microVM, in the cwd's folder or the repo's checkout, no host asked" {
+  laptop_vm
+  local r=$BATS_TEST_TMPDIR/repos
+  git init -q "$r/personal/dwm"; mkdir -p "$r/personal/dwm/a b"
+  cd "$r/personal/dwm/a b"
+  run "$FLEET" claudes --host laptop --model opus "it's \$HOME & \"q\""
+  [ "$status" -eq 0 ]
+  [ "$output" = "in $r/personal/dwm/a b
+<--model>
+<opus>
+<it's \$HOME & \"q\">" ]
+  cd "$BATS_TEST_TMPDIR"
+  run "$FLEET" claudes --repo dwm --host=laptop
+  [ "$status" -eq 0 ]
+  [ "$output" = "in $r/personal/dwm
+<>" ]
+  [ ! -s "$FLEET_FIXTURES/ssh.log" ]
+}
+
+@test "claudes --host laptop: outside ~/repos, no such checkout, no vmssh: said, nothing started" {
+  laptop_vm
+  mkdir -p "$BATS_TEST_TMPDIR/repos" "$BATS_TEST_TMPDIR/repos-other"
+  cd "$BATS_TEST_TMPDIR/repos-other"
+  run "$FLEET" claudes --host laptop
+  [ "$status" -eq 1 ]
+  [[ "$output" == "fleet: claudes: --host laptop: $BATS_TEST_TMPDIR/repos-other isn't in $BATS_TEST_TMPDIR/repos,"* ]]
+  run "$FLEET" claudes --host laptop --repo nope
+  [ "$status" -eq 1 ]
+  [[ "$output" == 'fleet: claudes: --host laptop: no checkout of nope in '* ]]
+  rm "$BATS_TEST_TMPDIR/bin/vmssh"
+  cd "$BATS_TEST_TMPDIR/repos"
+  run "$FLEET" claudes --host laptop
+  [ "$status" -eq 1 ]
+  [[ "$output" == 'fleet: claudes: --host laptop: no vmssh on PATH'* ]]
+}
+
 @test "dashboard --local: the pick and the preview reach another host's guest through this host's own" {
   export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
   "$FLEET" --local up
