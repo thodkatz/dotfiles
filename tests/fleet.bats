@@ -14,6 +14,7 @@ setup() {
   OUTER=fleet-outer-$$-$BATS_TEST_NUMBER   # a terminal's client on fleet's server, for the dashboard's jumps
   export FLEET_TMUX_CONF=/dev/null
   export FLEET_REFRESH=600   # the dashboard asks again at Enter, as the tests say
+  export FLEET_HOSTNAME=laptop   # the client tag in the guests' tmux: laptop-fleet (--local's tests: nixos)
   export HOME=$BATS_TEST_TMPDIR/home   # no real ~/.agentvm key leaks in
   mkdir -p "$HOME"
   unset AGENTVM_KEY
@@ -102,70 +103,85 @@ wait_log() {
 
 # --- the session (layout F) --------------------------------------------------
 
-@test "up: a dashboard, a window per host, and a session per project with a window per host where it has agents" {
+@test "up: a dashboard and a window per host; no session per project (Clarification 33)" {
   run "$FLEET" up
   [ "$status" -eq 0 ]
   run fwins
-  [ "$output" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|nixos|nixos agents' 'fleet|thinkcentre|thinkcentre agents' \
-    'fleet|box3|box3 agents' 'fleet/ethaae|ethaae · thinkcentre|thinkcentre agents-ethaae' \
-    'fleet/everse|everse · nixos|nixos agents-everse' 'fleet/nixed|nixed · nixos|nixos agents-nixed' \
-    'fleet/nixed|nixed · thinkcentre|thinkcentre agents-nixed')" ]
-  [ "$(t show -gv @fleet-booted-fleet)" = f2 ]
+  [ "$output" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|nixos|nixos' 'fleet|thinkcentre|thinkcentre' 'fleet|box3|box3')" ]
+  [ "$(t list-sessions -F '#S')" = fleet ]
+  [ "$(t show -gv @fleet-booted-fleet)" = f3 ]
   [ "$(t show -t =fleet: -v @fleet-mode)" = remote ]
-  [ "$(t show -t =fleet/nixed: -v detach-on-destroy)" = previous ]
   # the asker was the first guest that answered, once
   [ "$(grep -c 'methodology hosts --json' "$FLEET_FIXTURES/ssh.log")" = 1 ]
 }
 
-@test "up: the windows attach each guest session over the guest's ssh, unshared, a host's home on its dashboard" {
+@test "up: a host's window attaches its guest's tmux over the guest's ssh, unshared, on its dashboard, the client tagged" {
   "$FLEET" up
-  wait_log 'agentvm@192.168.123.51 s=agents-nixed .*tmux -u attach'
-  wait_log 'agentvm@192.168.122.51 s=agents .*tmux -u attach -t =agents'
-  grep 'tmux -u attach' "$FLEET_FIXTURES/ssh.log" | grep -q 'ssh -t -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new agentvm@192.168.123.51 s=agents-ethaae'
-  ! grep 'tmux -u attach' "$FLEET_FIXTURES/ssh.log" | grep -q ControlMaster || false
-  [[ "$(t display -p -t '=fleet/nixed:nixed · thinkcentre' '#{pane_start_command}')" == *fleet*_attach*thinkcentre*192.168.123.51*agents-nixed* ]]
+  wait_log "agentvm@192.168.123.51 p='' k=laptop-fleet .*att attach -t =agents"
+  wait_log "agentvm@192.168.122.51 p='' k=laptop-fleet .*att attach -t =agents"
+  grep 'att attach' "$FLEET_FIXTURES/ssh.log" | grep -q 'ssh -t -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new agentvm@192.168.123.51 p='
+  grep 'att attach' "$FLEET_FIXTURES/ssh.log" | grep -qF "set -sF \"@fleet-client-\$k\" '#{client_name} #{client_pid}'"
+  ! grep 'att attach' "$FLEET_FIXTURES/ssh.log" | grep -q ControlMaster || false
+  [[ "$(t display -p -t '=fleet:thinkcentre' '#{pane_start_command}')" == *fleet*_attach*thinkcentre*192.168.123.51* ]]
 }
 
-@test "dashboard: an fzf list, every reachable host's agents with project, host, status and task; a header of each host's state" {
+@test "dashboard: an fzf list, every reachable host's agents with project, host, status and task in titled columns; a table of each host's state" {
+  # a project's name longer than any other: its column as wide, with room after it (Clarification 33)
+  jq '.hosts[0].sessions += [{"project": "agent-methodology", "session": "agents-agent-methodology", "pane_id": "%10", "status": "working", "title": "long name"}]' \
+    "$FLEET_FIXTURES/hosts.json" > "$FLEET_FIXTURES/h" && mv "$FLEET_FIXTURES/h" "$FLEET_FIXTURES/hosts.json"
   "$FLEET" up
   wait_dash 'S3 clones'
   run t capture-pane -p -t =fleet:dashboard
-  [[ "$output" == *'fleet · '*' · from agentvm-repos (nixos)'* ]]
-  [[ "$output" == *'nixos         ok · 4.7 GiB free · PSI 0.09 % · load 0.46/CPU · 4 agents'* ]]
-  [[ "$output" == *'thinkcentre   ok · 5.1 GiB free · PSI 0.01 % · load 0.61/CPU · 2 agents'* ]]
+  [[ "$output" == *'fleet   '*'   from agentvm-repos (nixos)'* ]]
+  [[ "$output" == *$'HOST          STATE   FREE      PSI      LOAD/CPU   AGENTS\n'* ]]
+  [[ "$output" == *$'nixos         ok      4.7 GiB   0.09 %   0.46       5\n'* ]]
+  [[ "$output" == *$'thinkcentre   ok      5.1 GiB   0.01 %   0.61       2\n'* ]]
   [[ "$output" == *'box3          unreachable: no answer in 6 s'* ]]
-  [[ "$output" == *'Enter: go to the agent · type: filter · ctrl-r: ask again'* ]]
+  [[ "$output" == *'Enter: go to the agent    type: filter    Esc: clear it    ctrl-r: ask again'* ]]
+  [[ "$output" != *'·'* ]]
   [[ "$output" == *'agent>'* ]]
-  [[ "$output" == *'6/6'* ]]
-  [[ "$output" == *$'(home)          nixos         -        scratch\n'*$'ethaae          thinkcentre   working  ΕΘΑΑΕ auditor dashboard\n'* ]]
-  [[ "$output" == *$'nixed           nixos         working  S2b one tmux across machines\n'*$'nixed           nixos         done     Cross-host roadmap\n'*$'nixed           thinkcentre   waiting  S3 clones'* ]]
+  [[ "$output" == *'7/7'* ]]
+  [[ "$output" == *$'PROJECT             HOST          STATUS    TASK\n'* ]]
+  [[ "$output" == *$'(home)              nixos         -         scratch\n'*$'agent-methodology   nixos         working   long name\n'*$'ethaae              thinkcentre   working   ΕΘΑΑΕ auditor dashboard\n'* ]]
+  [[ "$output" == *$'nixed               nixos         working   S2b one tmux across machines\n'*$'nixed               nixos         done      Cross-host roadmap\n'*$'nixed               thinkcentre   waiting   S3 clones'* ]]
   # the status in colour
   t capture-pane -p -e -t =fleet:dashboard | grep -qF $'\e[1m\e[31mwaiting'
   # its first list was up's answer: the hosts asked once
   [ "$(grep -c 'methodology hosts --json' "$FLEET_FIXTURES/ssh.log")" = 1 ]
 }
 
-@test "dashboard: Enter on an agent lands this client on its '<project> · <host>' window and its guest on the agent's, by pane_id; typing filters" {
+@test "dashboard: Enter on an agent lands this client on its host's window and that window's client in the guest's tmux on the agent, by pane_id; typing filters" {
   "$FLEET" up
   client
   wait_dash 'S3 clones'
+  wait_log "agentvm@192.168.123.51 p='' k=laptop-fleet"
   [ "$(where)" = 'fleet:dashboard' ]
   query 'S3 cl'
   enter_until '[ "$(where)" != fleet:dashboard ]'
-  [ "$(where)" = 'fleet/nixed:nixed · thinkcentre' ]
-  grep -q 'agentvm@192.168.123.51 tmux select-window -t %5 && tmux display -p -t %5' "$FLEET_FIXTURES/ssh.log"
-  [ "$(cat "$FLEET_FIXTURES/selected")" = 'select 192.168.123.51 %5' ]
-  wait_dash 'went to nixed · thinkcentre'
-  # a home agent: the host's own window; one whose window was closed gets it again
+  # the view here: the dashboard and a window per host, no other session (Clarification 33)
+  [ "$(where)" = 'fleet:thinkcentre' ]
+  [ "$(t list-sessions -F '#S')" = fleet ]
+  grep -q "agentvm@192.168.123.51 tmux display -p -t %5 '#{session_name}' || exit 3; tmux select-window -t %5; .*@fleet-client-laptop-fleet.* tmux switch-client -c .* -t %5" "$FLEET_FIXTURES/ssh.log"
+  [ "$(cat "$FLEET_FIXTURES/selected")" = $'select 192.168.123.51 %5\nswitch 192.168.123.51 laptop-fleet %5' ]
+  wait_dash 'went to nixed on thinkcentre (pane %5)'
+  # a host's window closed: made again, its attach on the agent, not on the guest's dashboard, which would undo it
   t kill-window -t '=fleet:nixos'
   t switch-client -c "$(t list-clients -F '#{client_name}')" -t =fleet:dashboard
   query 'scratch'
   enter_until '[ "$(where)" != fleet:dashboard ]'
   [ "$(where)" = 'fleet:nixos' ]
   grep -q 'select 192.168.122.51 %3' "$FLEET_FIXTURES/selected"
-  # the window made for the pick opens on the agent, not on the guest's dashboard, which would undo it
-  [[ "$(t display -p -t '=fleet:nixos' '#{pane_start_command}')" == *_attach*nixos*192.168.122.51*agents*%3* ]]
-  wait_log "agentvm@192.168.122.51 s=agents p=%3 .*select-window -t \"\$p\""
+  [[ "$(t display -p -t '=fleet:nixos' '#{pane_start_command}')" == *_attach*nixos*192.168.122.51*%3* ]]
+  wait_log "agentvm@192.168.122.51 p=%3 k=laptop-fleet .*select-window -t \"\$p\" .*switch-client -t \"\$p\""
+  # a host's window whose client isn't there (its attach not up, or from before the tag): its attach started again on
+  # the agent
+  rm "$FLEET_FIXTURES/client-192.168.123.51-laptop-fleet"
+  t switch-client -c "$(t list-clients -F '#{client_name}')" -t =fleet:dashboard
+  query 'ethaae'
+  enter_until '[ "$(where)" != fleet:dashboard ]'
+  [ "$(where)" = 'fleet:thinkcentre' ]
+  [[ "$(t display -p -t '=fleet:thinkcentre' '#{pane_start_command}')" == *_attach*thinkcentre*192.168.123.51*%4* ]]
+  wait_log "agentvm@192.168.123.51 p=%4 k=laptop-fleet"
 }
 
 @test "dashboard: an unreachable host's agents aren't offered; one that stops answering, or an agent gone since the last ask, is said when picked" {
@@ -196,7 +212,7 @@ wait_log() {
   [ "$(grep -c 'methodology hosts --json' "$FLEET_FIXTURES/ssh.log")" -gt "$n" ]
   query 'ethaae'
   enter_until '[ "$(where)" != fleet:dashboard ]'
-  [ "$(where)" = 'fleet/ethaae:ethaae · thinkcentre' ]
+  [ "$(where)" = 'fleet:thinkcentre' ]
 }
 
 @test "dashboard: the preview is the selected agent's last lines, from its guest; a gone one says so" {
@@ -215,11 +231,10 @@ wait_log() {
   wait_dash 'S3 clones'
   t send-keys -t =fleet:dashboard Down Down
   wait_dash 'screen of %2 on 192.168.122.51'
-  # a new agent first in the list: picked up by the periodic ask, its window made, the cursor still on everse's
+  # a new agent first in the list: picked up by the periodic ask, the cursor still on everse's
   jq '.hosts[0].sessions += [{"project": "aaa", "session": "agents-aaa", "pane_id": "%9", "status": "working", "title": "first now"}]' \
     "$FLEET_FIXTURES/hosts.json" > "$FLEET_FIXTURES/h" && mv "$FLEET_FIXTURES/h" "$FLEET_FIXTURES/hosts.json"
   wait_dash 'first now'
-  t has-session -t =fleet/aaa
   sleep 0.5
   t capture-pane -p -t =fleet:dashboard | grep -q 'screen of %2 on 192.168.122.51'
   run t capture-pane -p -e -t =fleet:dashboard
@@ -237,24 +252,23 @@ wait_log() {
   [ "$(grep -c 'methodology hosts --json' "$FLEET_FIXTURES/ssh.log")" -gt "$n" ]
 }
 
-@test "sync: a new agent's session gets its window at the next ask; an unreachable host's windows stay" {
+@test "sync: a host new in the answer gets its window at the next ask; an unreachable host's window stays" {
+  cp "$FLEET_FIXTURES/hosts.json" "$BATS_TEST_TMPDIR/all.json"
+  jq 'del(.hosts[1])' "$BATS_TEST_TMPDIR/all.json" > "$FLEET_FIXTURES/hosts.json"
   "$FLEET" up
-  jq '.hosts[1].sessions += [{"project": "voice-app", "session": "agents-voice-app", "pane_id": "%9", "status": "working"}]
-      | .hosts[0] += {"ok": false, "error": "no answer in 6 s", "sessions": null}' "$FLEET_FIXTURES/hosts.json" > "$FLEET_FIXTURES/h" &&
-    mv "$FLEET_FIXTURES/h" "$FLEET_FIXTURES/hosts.json"
+  ! t list-windows -t =fleet -F '#W' | grep -qx thinkcentre || false
+  wait_dash 'scratch'
+  jq '.hosts[0] += {"ok": false, "error": "no answer in 6 s", "sessions": null}' "$BATS_TEST_TMPDIR/all.json" > "$FLEET_FIXTURES/hosts.json"
   t send-keys -t =fleet:dashboard C-r
-  for _ in $(seq 50); do t has-session -t '=fleet/voice-app' 2>/dev/null && break; sleep 0.1; done
-  run fwins
-  [[ "$output" == *'fleet/voice-app|voice-app · thinkcentre|thinkcentre agents-voice-app'* ]]
-  [[ "$output" == *'fleet/nixed|nixed · nixos|nixos agents-nixed'* ]]
-  [[ "$output" == *'fleet/everse|everse · nixos|nixos agents-everse'* ]]
+  for _ in $(seq 50); do t list-windows -t =fleet -F '#W' | grep -qx thinkcentre && break; sleep 0.1; done
+  [ "$(fwins)" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|nixos|nixos' 'fleet|box3|box3' 'fleet|thinkcentre|thinkcentre')" ]
 }
 
 @test "sync: the asker down, the next guest answers; the one that answered is asked first next time" {
   touch "$FLEET_FIXTURES/fail-192.168.122.51"
   run "$FLEET" up
   [ "$status" -eq 0 ]
-  t list-windows -t =fleet/nixed -F '#W' | grep -qx 'nixed · nixos'
+  t list-windows -t =fleet -F '#W' | grep -qx nixos
   [ "$(cat "$FLEET_STATE/fleet/asker")" = 'thinkcentre agentvm-thinkrepos 192.168.123.51' ]
   : > "$FLEET_FIXTURES/ssh.log"
   t send-keys -t =fleet:dashboard C-r
@@ -274,38 +288,30 @@ wait_log() {
   t capture-pane -p -t =fleet:dashboard | grep -q 'no guest answered methodology hosts --json (fleet doctor says why)'
 }
 
-@test "attach: a guest session that ends there closes its window here" {
-  touch "$FLEET_FIXTURES/gone-192.168.122.51-agents-everse"
-  "$FLEET" up
-  for _ in $(seq 50); do t has-session -t =fleet/everse 2>/dev/null || break; sleep 0.1; done
-  ! t has-session -t =fleet/everse 2>/dev/null || false
-  t list-windows -t =fleet/nixed -F '#W' | grep -qx 'nixed · nixos'
-}
-
 @test "attach: a host down says so, keeps its window, and attaches again at Enter or once it answers" {
   touch "$FLEET_FIXTURES/fail-192.168.122.51"   # thinkcentre's guest answers for every host
   "$FLEET" up
-  for _ in $(seq 50); do t capture-pane -p -t '=fleet/nixed:nixed · nixos' | grep -q "not attached" && break; sleep 0.1; done
-  t capture-pane -p -t '=fleet/nixed:nixed · nixos' | grep -qx "\[fleet\] nixed · nixos not attached; Enter or 15 s attaches again"
-  n=$(grep -c 'agentvm@192.168.122.51 s=agents-nixed' "$FLEET_FIXTURES/ssh.log")
+  for _ in $(seq 50); do t capture-pane -p -t '=fleet:nixos' | grep -q "not attached" && break; sleep 0.1; done
+  t capture-pane -p -t '=fleet:nixos' | grep -qx "\[fleet\] nixos not attached; Enter or 15 s attaches again"
+  n=$(grep -c 'agentvm@192.168.122.51 p=' "$FLEET_FIXTURES/ssh.log")
   rm "$FLEET_FIXTURES/fail-192.168.122.51"
-  t send-keys -t '=fleet/nixed:nixed · nixos' Enter
-  for _ in $(seq 50); do [ "$(grep -c 'agentvm@192.168.122.51 s=agents-nixed' "$FLEET_FIXTURES/ssh.log")" -gt "$n" ] && break; sleep 0.1; done
-  [ "$(grep -c 'agentvm@192.168.122.51 s=agents-nixed' "$FLEET_FIXTURES/ssh.log")" -gt "$n" ]
+  t send-keys -t '=fleet:nixos' Enter
+  for _ in $(seq 50); do [ "$(grep -c 'agentvm@192.168.122.51 p=' "$FLEET_FIXTURES/ssh.log")" -gt "$n" ] && break; sleep 0.1; done
+  [ "$(grep -c 'agentvm@192.168.122.51 p=' "$FLEET_FIXTURES/ssh.log")" -gt "$n" ]
 }
 
-@test "up: keeps its own session; rebuilds one an older fleet built or resurrect restored, its projects' sessions too (D13)" {
+@test "up: keeps its own session; rebuilds one an older fleet built or resurrect restored, an older one's project sessions gone (D13)" {
   "$FLEET" up
   t new-window -d -t =fleet: -n mine 'sleep 600'
   "$FLEET" up
   t list-windows -t =fleet -F '#W' | grep -qx mine
   # an older fleet's session (layout e, a window per guest)
   t set -g @fleet-booted-fleet e
-  t new-window -d -t =fleet/nixed: -n mine2 'sleep 600'
+  t new-session -d -s fleet/nixed -n mine2 'sleep 600'   # f2's session per project
   "$FLEET" up
   ! t list-windows -t =fleet -F '#W' | grep -qx mine || false
-  ! t list-windows -t =fleet/nixed -F '#W' | grep -qx mine2 || false
-  [ "$(t show -gv @fleet-booted-fleet)" = f2 ]
+  ! t has-session -t =fleet/nixed 2>/dev/null || false
+  [ "$(t show -gv @fleet-booted-fleet)" = f3 ]
   # resurrect's (no marker)
   t new-window -d -t =fleet: -n mine 'sleep 600'
   t set -gu @fleet-booted-fleet
@@ -316,7 +322,7 @@ wait_log() {
 @test "up: an older fleet's session isn't rebuilt from inside it, or one of its projects', which would end the pane fleet runs in" {
   "$FLEET" up
   t set -g @fleet-booted-fleet e
-  t new-window -d -t =fleet/nixed: -n mine "'$FLEET' up > '$BATS_TEST_TMPDIR/out' 2>&1; echo \$? >> '$BATS_TEST_TMPDIR/out'; sleep 600"
+  t new-session -d -s fleet/nixed -n mine "'$FLEET' up > '$BATS_TEST_TMPDIR/out' 2>&1; echo \$? >> '$BATS_TEST_TMPDIR/out'; sleep 600"
   for _ in $(seq 50); do [ -s "$BATS_TEST_TMPDIR/out" ] && grep -qx 1 "$BATS_TEST_TMPDIR/out" && break; sleep 0.1; done
   [ "$(cat "$BATS_TEST_TMPDIR/out")" = $'fleet: fleet is from an older fleet and is rebuilt, which would end this pane: run fleet from another session, or detach first\n1' ]
   t list-windows -t =fleet/nixed -F '#W' | grep -qx mine
@@ -327,14 +333,13 @@ wait_log() {
   run "$FLEET" --local up
   [ "$status" -eq 0 ]
   run fwins
-  [[ "$output" == *'fleet-nixos/nixed|nixed · thinkcentre|thinkcentre agents-nixed'* ]]
-  [[ "$output" == *'fleet-nixos|nixos|nixos agents'* ]]
+  [ "$output" = "$(printf '%s\n' 'fleet-nixos|dashboard|' 'fleet-nixos|nixos|nixos' 'fleet-nixos|thinkcentre|thinkcentre' 'fleet-nixos|box3|box3')" ]
   [ "$(t show -t =fleet-nixos: -v @fleet-mode)" = local ]
   ! grep -q 'theo@' "$FLEET_FIXTURES/ssh.log"
   # its own guest straight, thinkcentre's through it, each with a terminal
-  wait_log 'nested 192.168.122.51 -> -t .*agentvm@192.168.123.51 s=agents-nixed'
+  wait_log "nested 192.168.122.51 -> -t .*agentvm@192.168.123.51 p='' k=nixos-fleet-nixos"
   grep 'agentvm@192.168.122.51 ssh' "$FLEET_FIXTURES/ssh.log" | grep -q '^ssh -t '
-  wait_log '^ssh -t .*agentvm@192.168.122.51 s=agents-nixed'
+  wait_log "^ssh -t .*agentvm@192.168.122.51 p='' k=nixos-fleet-nixos"
 }
 
 @test "up: no guest at all is said, and no session" {
@@ -396,10 +401,10 @@ wait_log() {
   [[ "$output" != *'@@pane'* ]]
   grep 'methodology hosts --pick' "$FLEET_FIXTURES/ssh.log" | grep -q 'agentvm@192.168.122.51 .*--repo nixed.* --json'
   grep -q "agentvm@192.168.123.51 cd /workspace/nixed && AGENT_PLACED_FROM=laptop methodology next --model opus say\\\\ hi" "$FLEET_FIXTURES/ssh.log"
-  grep -q "agentvm@192.168.123.51 tmux select-window -t %7 && tmux display -p -t %7" "$FLEET_FIXTURES/ssh.log"
-  # its window, the current one of its project's session (a real client's would be switched there: none here)
-  [ "$(t display -p -t =fleet/nixed: '#W')" = 'nixed · thinkcentre' ]
-  [ "$(t show -gv @fleet-booted-fleet)" = f2 ]
+  grep -q "agentvm@192.168.123.51 tmux display -p -t %7 .*tmux select-window -t %7" "$FLEET_FIXTURES/ssh.log"
+  # its host's window, the current one of fleet's session (a real client's would be switched there: none here)
+  [ "$(t display -p -t =fleet: '#W')" = thinkcentre ]
+  [ "$(t show -gv @fleet-booted-fleet)" = f3 ]
 }
 
 @test "claudes: a pick that names an origin: the chosen guest clones the repo when it lacks it, and fetches, before the start" {
@@ -458,22 +463,24 @@ wait_log() {
   wait_dash 'screen of %5 on 192.168.123.51' fleet-nixos
   grep -q 'nested 192.168.122.51 -> .*agentvm@192.168.123.51 tmux capture-pane -p -e -t %5' "$FLEET_FIXTURES/ssh.log"
   enter_until '[ "$(where)" != fleet-nixos:dashboard ]' fleet-nixos
-  [ "$(where)" = 'fleet-nixos/nixed:nixed · thinkcentre' ]
-  grep -q 'nested 192.168.122.51 -> .*agentvm@192.168.123.51 tmux select-window -t %5' "$FLEET_FIXTURES/ssh.log"
+  [ "$(where)" = 'fleet-nixos:thinkcentre' ]
+  grep -q 'nested 192.168.122.51 -> .*agentvm@192.168.123.51 tmux display -p -t %5 .*tmux select-window -t %5' "$FLEET_FIXTURES/ssh.log"
+  grep -qx 'switch 192.168.123.51 nixos-fleet-nixos %5' "$FLEET_FIXTURES/selected"
   # its own host's agent straight
   t switch-client -c "$(t list-clients -F '#{client_name}')" -t =fleet-nixos:dashboard
   query 'native' fleet-nixos
   enter_until '[ "$(where)" != fleet-nixos:dashboard ]' fleet-nixos
-  [ "$(where)" = 'fleet-nixos/everse:everse · nixos' ]
-  grep -q '^ssh .*agentvm@192.168.122.51 tmux select-window -t %2' "$FLEET_FIXTURES/ssh.log"
+  [ "$(where)" = 'fleet-nixos:nixos' ]
+  grep -q '^ssh .*agentvm@192.168.122.51 tmux display -p -t %2' "$FLEET_FIXTURES/ssh.log"
+  grep -qx 'switch 192.168.122.51 nixos-fleet-nixos %2' "$FLEET_FIXTURES/selected"
 }
 
 @test "claudes --local: another host's start and its window go through this host's own guest" {
   export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
   TMUX=/fake,1,0 run "$FLEET" --local claudes --repo nixed "x"
   grep -q 'nested 192.168.122.51 -> .*agentvm@192.168.123.51 cd /workspace/nixed && AGENT_PLACED_FROM=nixos methodology next x' "$FLEET_FIXTURES/ssh.log"
-  grep -q 'nested 192.168.122.51 -> .*agentvm@192.168.123.51 tmux select-window -t %7' "$FLEET_FIXTURES/ssh.log"
-  [ "$(t display -p -t =fleet-nixos/nixed: '#W')" = 'nixed · thinkcentre' ]
+  grep -q 'nested 192.168.122.51 -> .*agentvm@192.168.123.51 tmux display -p -t %7 .*tmux select-window -t %7' "$FLEET_FIXTURES/ssh.log"
+  [ "$(t display -p -t =fleet-nixos: '#W')" = thinkcentre ]
 }
 
 # --- the attach: one guest from this terminal, the dashboard window ---------------
@@ -490,9 +497,6 @@ wait_log() {
   run bash -c "'$FLEET' _attach-script | bash"
   [ "$status" -eq 1 ] && [[ "$output" == "no agents on "* ]]
   ! tmux has-session -t =agents 2>/dev/null || false
-  # a project's session that is gone: exit 3, the window here closes
-  run bash -c "'$FLEET' _attach-script agents-nixed | bash"
-  [ "$status" -eq 3 ] && [ "$output" = "agents-nixed on $(hostname) is gone: its agents ended" ]
   tmux new-session -d -s agents -n bash 'sleep 600'
   tmux new-window -d -t =agents: -n wm-a 'sleep 600'
   for _ in 1 2; do
@@ -509,21 +513,21 @@ wait_log() {
   touch "$FLEET_FIXTURES/single-192.168.122.51"
   run timeout 3 "$FLEET" --local
   [ "$status" -eq 124 ]   # the stub's attach holds, as a real one does
-  grep '^ssh -t .*agentvm@192.168.122.51 ' "$FLEET_FIXTURES/ssh.log" | grep -qF 'tmux -u attach -t =agents \; select-window -t =agents:dashboard'
+  grep '^ssh -t .*agentvm@192.168.122.51 ' "$FLEET_FIXTURES/ssh.log" | grep -qF 'att attach -t =agents \; select-window -t =agents:dashboard'
   ! t has-session -t =fleet-nixos 2>/dev/null
 }
 
 @test "attach: one guest here but a pool of hosts behind it gets the session, which spans them" {
   export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
   run timeout 3 "$FLEET" --local   # no terminal here, so its own tmux attach fails; the session is made first
-  t list-windows -t =fleet-nixos/nixed -F '#W' | grep -qx 'nixed · thinkcentre'
+  t list-windows -t =fleet-nixos -F '#W' | grep -qx thinkcentre
 }
 
 @test "attach GUEST: that guest from this terminal, of several; an unknown one dies" {
   run timeout 3 "$FLEET" attach agentvm-thinkrepos
   [ "$status" -eq 124 ]
-  grep -q 'agentvm@192.168.123.51 .*tmux -u attach' "$FLEET_FIXTURES/ssh.log"
-  ! grep -q 'agentvm@192.168.122.51 .*tmux -u attach' "$FLEET_FIXTURES/ssh.log" || false
+  grep -q 'agentvm@192.168.123.51 .*att attach' "$FLEET_FIXTURES/ssh.log"
+  ! grep -q 'agentvm@192.168.122.51 .*att attach' "$FLEET_FIXTURES/ssh.log" || false
   ! t has-session -t =fleet 2>/dev/null || false
   run "$FLEET" attach nope
   [ "$status" -eq 1 ]
@@ -587,10 +591,10 @@ wait_log() {
 
 @test "ssh: discovery and the asks share a connection; the attach doesn't" {
   "$FLEET" up
-  wait_log 'agentvm@192.168.122.51 .*tmux -u attach'
+  wait_log 'agentvm@192.168.122.51 .*att attach'
   grep -q "ControlMaster=auto -o ControlPath=$FLEET_STATE/ssh/%C -o ControlPersist=10m .* theo@nixos cat /etc/agentvm/projects.json" "$FLEET_FIXTURES/ssh.log"
   grep -q "ControlMaster=auto .* agentvm@192.168.122.51 out=" "$FLEET_FIXTURES/ssh.log"
-  ! grep 'tmux -u attach' "$FLEET_FIXTURES/ssh.log" | grep -q ControlMaster || false
+  ! grep 'att attach' "$FLEET_FIXTURES/ssh.log" | grep -q ControlMaster || false
   [ "$(stat -c %a "$FLEET_STATE/ssh")" = 700 ]
 }
 
@@ -612,8 +616,8 @@ wait_log() {
 @test "ssh: AGENTVM_KEY is the guests' identity, in the guests' windows too" {
   export AGENTVM_KEY=/keys/agentvm
   "$FLEET" up
-  wait_log 'agentvm@192.168.123.51 .*tmux -u attach'
-  grep -q 'accept-new -i /keys/agentvm agentvm@192.168.123.51 .*tmux -u attach' "$FLEET_FIXTURES/ssh.log"
+  wait_log 'agentvm@192.168.123.51 .*att attach'
+  grep -q 'accept-new -i /keys/agentvm agentvm@192.168.123.51 .*att attach' "$FLEET_FIXTURES/ssh.log"
   ! grep -q -- '-i /keys/agentvm theo@' "$FLEET_FIXTURES/ssh.log"
 }
 
@@ -623,8 +627,8 @@ wait_log() {
   ! grep -q -- ' -i ' "$FLEET_FIXTURES/ssh.log" || false
   mkdir -p "$HOME/.agentvm/keys" && touch "$HOME/.agentvm/keys/id_ed25519"
   "$FLEET" --local up
-  wait_log 'agentvm@192.168.122.51 .*tmux -u attach'
-  grep -q -- "-i $HOME/.agentvm/keys/id_ed25519 agentvm@192.168.122.51 .*tmux -u attach" "$FLEET_FIXTURES/ssh.log"
+  wait_log 'agentvm@192.168.122.51 .*att attach'
+  grep -q -- "-i $HOME/.agentvm/keys/id_ed25519 agentvm@192.168.122.51 .*att attach" "$FLEET_FIXTURES/ssh.log"
 }
 
 @test "tmux.conf: resurrect's post-save hook drops fleet's sessions, its projects' too, from a save" {

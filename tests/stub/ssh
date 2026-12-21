@@ -19,9 +19,10 @@ case $cmd in
            [ ! -e "$fx/nonested-$dest" ] || { echo "agentvm@x: Permission denied (publickey)." >&2; exit 255; }
            exec "$0" "$@" ;;
   # the attach first: its script's comments name other commands
-  *'tmux -u attach'*)
-    s=$(sed -n "s/^s=//p" <<<"$cmd" | head -n 1)
-    if [ -e "$fx/gone-$dest-$s" ]; then echo "$s on $dest is gone: its agents ended"; exit 3; fi
+  # its client, tagged with the key it names, is there while it holds (the dashboard's pick switches it)
+  *'att attach'*)
+    k=$(sed -n "s/^k=//p" <<<"$cmd" | head -n 1)
+    [ -z "$k" ] || touch "$fx/client-$dest-$k"
     exec sleep 600 ;;
   'cat /etc/agentvm/projects.json') [ ! -e "$fx/slow-$dest" ] || sleep 2; cat "$fx/projects-$dest.json" ;;
   *'methodology hosts --json'*)
@@ -39,14 +40,18 @@ case $cmd in
     [ -e "$fx/nopane" ] || [[ $cmd == *--unattended* ]] || echo "@@pane %7"
     echo "It waits in agents-nixed:nixed-5 on $dest (from laptop)."
     exit "$(cat "$fx/next-exit" 2>/dev/null || echo 0)" ;;
-  # the agent's window current in its session (claudes, the dashboard's pick): its session, from hosts.json by guest
-  # and pane (%7, claudes' new one, isn't there yet: agents-nixed)
+  # the agent's window current in its session, and the tagged client switched to it (claudes, the dashboard's pick):
+  # its session, from hosts.json by guest and pane (%7, claudes' new one, isn't there yet: agents-nixed); exit 4 when
+  # no client has that tag
   *'tmux select-window -t'*)
     p=$(sed -n 's/.*select-window -t \(%[0-9]*\).*/\1/p' <<<"$cmd")
-    [ ! -e "$fx/panegone" ] && [ ! -e "$fx/panegone-$dest$p" ] || { echo "can't find pane: $p" >&2; exit 1; }
+    k=$(sed -n 's/.*@fleet-client-\([A-Za-z0-9_-]*\).*/\1/p' <<<"$cmd")
+    [ ! -e "$fx/panegone" ] && [ ! -e "$fx/panegone-$dest$p" ] || { echo "can't find pane: $p" >&2; exit 3; }
     echo "select $dest $p" >> "$fx/selected"
     s=$(jq -r --arg ip "$dest" --arg p "$p" '.hosts[] | select(.ip == $ip) | .sessions[]? | select(.pane_id == $p) | .session' "$fx/hosts.json" | head -n 1)
-    echo "${s:-agents-nixed}" ;;
+    echo "${s:-agents-nixed}"
+    [ -e "$fx/client-$dest-$k" ] || exit 4
+    echo "switch $dest $k $p" >> "$fx/selected" ;;
   *'tmux capture-pane -p -e -t'*)
     p=$(sed -n 's/.*capture-pane -p -e -t \(%[0-9]*\).*/\1/p' <<<"$cmd")
     [ ! -e "$fx/panegone-$dest$p" ] || { echo "can't find pane: $p" >&2; exit 1; }

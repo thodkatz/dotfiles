@@ -6,11 +6,11 @@ and for Claude Code's status line the guests as well, managed with GNU Stow. `RE
 
 ## The code
 
-- **`fleet`** (`tmux/dot-local/bin/fleet`, bash) shows every host's agents as one tmux tree (layout F): a session
-  `fleet` with a dashboard and a window per host's home, and a session per project with a window per host where it
-  has agents, each attaching that guest's tmux session over ssh; the list from one guest's `methodology hosts
+- **`fleet`** (`tmux/dot-local/bin/fleet`, bash) shows every host's agents in one tmux session (layout F): `fleet`,
+  with a dashboard (an fzf list that lands on any agent) and a window per host attaching that host's guest's tmux over
+  ssh, the pick moving that window's client in the guest's tmux; the list from one guest's `methodology hosts
   --json`. `claudes` (`tmux/dot-local/bin/claudes`) is its `fleet claudes`: a session started where the pick says,
-  and shown. Its design, decisions D1–D19 and clarifications: `docs/fleet-design.md`.
+  and shown. Its design, decisions D1–D20 and clarifications: `docs/fleet-design.md`.
 - **`claude/dot-config/agent-methodology/statusline-render`** (bash) draws Claude Code's status line:
   claude-powerline's boxes plus the context budget.
 

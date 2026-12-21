@@ -4,7 +4,9 @@
 `agent-methodology` is consumed (its #298 added the `@@pane` line `claudes` reads). Since layout F (2026-12-17,
 nixed's `docs/work/any-host.md` S2b, Clarification 31) the session tree spans every host: a dashboard, a window per
 host's home, and a session per project with a window per host where it has agents. Since S2c (2026-12-20,
-Clarification 32) the dashboard is an fzf list that lands on the agent picked, whatever its host. Layout E (Clarifications 27 and
+Clarification 32) the dashboard is an fzf list that lands on the agent picked, whatever its host; since 2026-12-21
+(Clarification 33) the session is the dashboard and a window per host alone, the pick switching that window's own
+client in the guest's tmux, and the dashboard is in titled columns. Layout E (Clarifications 27 and
 28) had a window per guest. Agent Deck, the supervisor and the inbox are gone. Clarifications 20–26 record layout C's
 deck window, superseded.
 
@@ -20,8 +22,8 @@ here).
 
 **Decision.** This repo becomes the single source of the tmux config, with plugins (sessionx,
 extrakto, yank, resurrect, continuum) and its own gruvbox theme, and gains a bash tool, `fleet`, that builds one tmux session on the
-laptop: one tree of every host's agents, a session per project with a window per host attaching that guest's tmux
-session of the project (layout F, Clarification 31). It discovers hosts' guests live from `/etc/agentvm/projects.json`,
+laptop: every host's agents in one session, a dashboard that lands on any agent and a window per host attaching that
+host's guest's tmux (layout F, Clarifications 31 and 33). It discovers hosts' guests live from `/etc/agentvm/projects.json`,
 and their agents from one guest's `methodology hosts --json`. The same tool runs on a host as `fleet --local`, from
 that host's guest, for every host too. nixed stops carrying its own copy: home-manager links
 `tmux.conf` and `fleet` to the host's `~/repos/dotfiles` checkout (the repo is private, so no flake input), and
@@ -36,21 +38,21 @@ generates a `plugins.tmux` that loads the plugins from `pkgs.tmuxPlugins`.
 | 3 | nixed drops `programs.tmux` (it writes its own `tmux.conf`, which would clash with the link): `tmux`, `jq`, `fzf` go in `home.packages`; `tmux.conf` and `fleet` are `mkOutOfStoreSymlink`s into `~/repos/dotfiles`; `plugins.tmux` is generated with one `run-shell` per plugin from `pkgs.tmuxPlugins` | *Where things live* | In the VM: `grep -n 'programs.tmux' modules/home.nix` prints nothing. On `nixos` after switch: `readlink ~/.config/tmux/tmux.conf` points into `~/repos/dotfiles`; `grep -c '^run-shell' ~/.config/tmux/plugins.tmux` prints `6`; `tmux list-keys \| grep -E 'sessionx\|extrakto'` shows both |
 | 4 | `fleet` discovers hosts from `~/.config/fleet/hosts` and each host's guests from `ssh theo@<host> cat /etc/agentvm/projects.json`; `--local` reads this machine's file and no hosts list. Since layout F these are the guests asked (D15); the windows come from the answer | *Discovery* | bats: with a stub `ssh` serving two hosts' `projects.json`, `fleet ls` prints one line per guest with its host; with `--local` and `AGENTVM_PROJECTS=<fixture>`, only that file's guests |
 | 5 | The sessions are one guest's `methodology hosts --json`, which gathers every host's `workmux status` (Clarification 31; before, each guest's own tmux alone, Clarification 28) | *Discovery* | bats: `"dashboard: every host, an unreachable one said so, then each project's agents with their host"` |
-| 6 | Session `fleet` (`fleet-<host>` under `--local`): `dashboard`, then a window `<host>` per host; a session `<fleet>/<project>` per project with a window `<project> · <host>` per host where it has agents (Clarification 31) | *Layout* | bats: `"up: a dashboard, a window per host, and a session per project with a window per host where it has agents"` |
+| 6 | Session `fleet` (`fleet-<host>` under `--local`): `dashboard`, then a window `<host>` per host, and nothing else: no session per project (Clarification 33; Clarification 31's `<fleet>/<project>` sessions are gone) | *Layout* | bats: `"up: a dashboard and a window per host; no session per project (Clarification 33)"` |
 | 7 | A window attaches its guest session (`agents`, or `agents-<project>`): `ssh -t` to `tmux -u attach -t =<session>`, again at Enter or in 15 s after a detach, a dropped link or a host down; it closes when that session is gone there (Clarification 31) | *Layout* | bats: `"up: the windows attach each guest session over the guest's ssh, unshared, a host's home on its dashboard"`, `"attach: a guest session that ends there closes its window here"`, `"attach: a host down says so, keeps its window, and attaches again at Enter or once it answers"` |
-| 8 | The dashboard asks again every `FLEET_REFRESH` s (15) or at `ctrl-r` (Enter before S2c, Clarification 32), and adds the windows the answer has and fleet lacks; it closes none. `fleet sync` stays an unknown command and `prefix F` unbound (Clarification 31; before, no sync at all, Clarification 27) | *Layout* | bats: `"sync: a new agent's session gets its window at the next ask; an unreachable host's windows stay"`, `"fleet sync, status and hint are unknown"` |
-| 9 | One unreachable host or guest never fails `fleet up`: ssh runs with `BatchMode=yes`, `ConnectTimeout=5`, hosts in parallel; the down host still counts (its windows stay, and attach once it answers), and a window that can't attach says so and tries again (Clarifications 28, 31) | *Discovery* | bats: `"ls: one line per guest with its host, an unreachable host one '- -' line, not a failure (D4, D9)"`, `"attach: a host down says so, keeps its window, and attaches again at Enter or once it answers"`, `"sync: a new agent's session gets its window at the next ask; an unreachable host's windows stay"` |
+| 8 | The dashboard asks again every `FLEET_REFRESH` s (15) or at `ctrl-r` (Enter before S2c, Clarification 32), and adds the windows the answer has and fleet lacks; it closes none. `fleet sync` stays an unknown command and `prefix F` unbound (Clarification 31; before, no sync at all, Clarification 27) | *Layout* | bats: `"sync: a host new in the answer gets its window at the next ask; an unreachable host's window stays"`, `"fleet sync, status and hint are unknown"` |
+| 9 | One unreachable host or guest never fails `fleet up`: ssh runs with `BatchMode=yes`, `ConnectTimeout=5`, hosts in parallel; the down host still counts (its windows stay, and attach once it answers), and a window that can't attach says so and tries again (Clarifications 28, 31) | *Discovery* | bats: `"ls: one line per guest with its host, an unreachable host one '- -' line, not a failure (D4, D9)"`, `"attach: a host down says so, keeps its window, and attaches again at Enter or once it answers"`, `"sync: a host new in the answer gets its window at the next ask; an unreachable host's window stays"` |
 | 10 | No hint: the status bar's right side is the date (Clarification 28) | — | bats: `"fleet sync, status and hint are unknown"` |
 | 11 | Keys (prefix `C-a`, `C-a C-a` sends it, so the guest's tmux keeps `C-b`; nothing else rebound): `f` sessionx, `Tab` extrakto, `y` in copy mode tmux-yank; fleet binds none (a guest's window attaches; the guest's `C-b d` detaches) (Clarification 22) | *Plugins, keys, theme* | `tmux show -g prefix` prints `prefix C-a`; `tmux list-keys -T prefix` shows `C-a` as `send-prefix`, `f`, `Tab` bound as stated and `h j k l r c " %` unchanged |
 | 12 | Theme: gruvbox, written in `tmux.conf` (no theme plugin); `pane-border-status top` naming a guest's window (`@fleet-guest`), else the pane's command and directory; the focused pane's border is blue. The guests' own tmux takes `guest.conf`, the same palette (Clarification 30) | *Plugins, keys, theme* | Early output (below); bats: `"guest.conf: loads clean on tmux's own keys, the mouse on, windows from 0, the tabs ending in workmux's anchor"` |
-| 13 | resurrect leaves `ssh` out of restored processes (its default) and continuum auto-restores on the laptop only; `fleet` rebuilds a fleet session it finds without its server-lifetime marker `@fleet-booted-<session>` (a restore into a new server), and leaves one with the marker alone (Clarification 3) | *Plugins, keys, theme* | bats: with the marker unset, `fleet up` rebuilds the session (and its projects' sessions) to the fresh layout and sets it; with it set, a window made by hand survives `fleet up`; `"up: an older fleet's session isn't rebuilt from inside it, or one of its projects', which would end the pane fleet runs in"`; `tmux show -g @continuum-restore` is `on` on the laptop and not `on` on `nixos` |
+| 13 | resurrect leaves `ssh` out of restored processes (its default) and continuum auto-restores on the laptop only; `fleet` rebuilds a fleet session it finds without its server-lifetime marker `@fleet-booted-<session>` (a restore into a new server), and leaves one with the marker alone (Clarification 3) | *Plugins, keys, theme* | bats: with the marker unset, `fleet up` rebuilds the session (an older layout's project sessions gone) to the fresh layout and sets it; with it set, a window made by hand survives `fleet up`; `"up: an older fleet's session isn't rebuilt from inside it, or one of its projects', which would end the pane fleet runs in"`; `tmux show -g @continuum-restore` is `on` on the laptop and not `on` on `nixos` |
 | 14 | `fleet doctor` checks each prerequisite (`tmux`, `jq`, `ssh`, fzf with its `every` event; ssh to each host, the tailnet route to each guest, ssh to each guest and `tmux` there) and names the one that fails, with ssh's own reason | *Discovery* | bats: `"doctor: names the guest whose ssh fails, with ssh's own reason, and one without tmux; exits 1 (D14)"`, `"doctor: all good exits 0 (D14)"`, `"doctor: fzf missing, or one without every(N), is named: …"` |
 | 15 | A guest is asked `methodology hosts --json` (its own workmux's agents, when it has no host status file) and, by `claudes`, `--pick` and `methodology next`: the one that answered last first, then each of discovery's in turn (Clarification 31) | *Discovery* | bats: `"sync: the asker down, the next guest answers; the one that answered is asked first next time"`, `"sync: no guest answers: the session and its dashboard, which says so, and no other window"` |
-| 16 | `claudes` on the laptop (`fleet claudes`): the pick in a guest, the start in the chosen guest's `/workspace/<repo>` under `AGENT_PLACED_FROM`, and this terminal switched to its window, on the pane `@@pane` names; `--unattended` shows nothing (Clarification 31) | *claudes* | bats: the four `"claudes: …"` tests |
+| 16 | `claudes` on the laptop (`fleet claudes`): the pick in a guest, the start in the chosen guest's `/workspace/<repo>` under `AGENT_PLACED_FROM`, and this terminal switched to its host's window, the guest's tmux there on the pane `@@pane` names (as the dashboard's Enter, D20); `--unattended` shows nothing (Clarifications 31, 33) | *claudes* | bats: the four `"claudes: …"` tests |
 | 17 | `--local` spans every host: its own guest answers, and another host's guest is reached through it, by a nested ssh (Clarification 31) | *Discovery* | bats: `"up --local: … another host's guest through it"`, `"doctor --local: every other host's guest through this one's …"`, `"claudes --local: …"`; live: `fleet --local doctor` on each host |
 | 18 | No grouped or linked session on a guest: workmux fails on a pane in two sessions (Clarification 31) | *Layout* | — |
 | 19 | One guest with no other host behind it is attached straight, as before (Clarification 29) | *Layout* | bats: `"attach: the one guest of one host is attached from this terminal …"`, `"attach: one guest here but a pool of hosts behind it gets the session, which spans them"` |
-| 20 | The dashboard is an fzf list, one line per agent of every reachable host (project, host, status in colour, task) under a header of each host's state; typing filters, a preview shows the agent's last lines (`tmux capture-pane` on its guest), and Enter lands on it: `tmux select-window -t <pane_id>` on the guest, its window made if missing, this client switched there. An agent gone or a host down since the last ask is said when picked, and the hosts asked again. Under `--local`, through the host's own guest (D17) (the user's call, Clarification 32) | *Dashboard* | bats: the `"dashboard: …"` tests, `"dashboard --local: …"`; live: from the laptop, an agent on each host picked and landed on |
+| 20 | The dashboard is an fzf list, one line per agent of every reachable host (project, host, status in colour, task) in columns as wide as their widest cell under a line of titles, beneath a table of each host's state; no `·` separators. Typing filters, a preview shows the agent's last lines (`tmux capture-pane` on its guest), and Enter lands on it: this client on the host's window, and that window's own client in the guest's tmux (tagged by its attach) switched to the agent's window by its `pane_id`, the window made or its attach started again on the pane when that client isn't there. An agent gone or a host down since the last ask is said when picked, and the hosts asked again. Under `--local`, through the host's own guest (D17) (the user's calls, Clarifications 32 and 33) | *Dashboard* | bats: the `"dashboard: …"` tests, `"dashboard --local: …"`; live: from the laptop, an agent on each host picked and landed on |
 
 ## Early output
 
@@ -127,27 +129,26 @@ so a host needs no `~/.ssh/config` block (deck's own ssh did, Clarification 24).
 ## Layout
 
 Session `fleet`, or `fleet-<host>` under `--local`, built by `fleet` (or `fleet up`) and marked
-`@fleet-booted-<session>` = `f2` (`f` named a host's window `home · <host>`); a session without that value (resurrect's, or an older fleet's) is killed with its
-projects' sessions and rebuilt, but not by a `fleet` run inside one of them, which would die with it: that one says so
-and exits 1. A session with it is left as it is.
+`@fleet-booted-<session>` = `f3` (`f` named a host's window `home · <host>`, `f2` had a session per project); a session
+without that value (resurrect's, or an older fleet's) is killed with any `<session>/<project>` sessions an older layout
+made and rebuilt, but not by a `fleet` run inside one of them, which would die with it: that one says so and exits 1.
+A session with it is left as it is.
 
-- `<fleet>`: window `dashboard` first, then a window named for each host of the answer (`nixos`, `thinkcentre`), in
-  its order: that guest's `agents` session (its workmux dashboard first, as layout E made it).
-- `<fleet>/<project>`, one per project with agents somewhere: a window `<project> · <host>` for each host where the
-  project has a guest session `agents-<project>` with agents, attaching it. Its `detach-on-destroy` is `previous`, so a
-  client on it when its last window closes goes to the session before.
+Its windows: `dashboard` first, then a window named for each host of the answer (`nixos`, `thinkcentre`), in its order,
+and nothing else (Clarification 33). Each carries `@fleet-target` (its host, how fleet finds it) and `@fleet-guest`
+(its name, on the pane border). Its pane runs `fleet _attach <host> <ip> <via> [pane]`: `ssh -t` to the host's guest
+and the attach script there, which attaches its tmux on the home session `agents` (its workmux dashboard first, as
+layout E made it), or on the pane named, in whichever session it is. The attach tags its client: server option
+`@fleet-client-<key>` = `<client_name> <client_pid>`, `<key>` this machine and fleet session (`laptop-fleet`,
+`nixos-fleet-nixos`), which the dashboard's pick switches (*Dashboard*). There `C-b` is the guest's tmux, whose
+sessions (`agents` and `agents-<project>`, agent-methodology#285) `C-b s` and `C-b w` move between. When the attach ends
+(a detach, a dropped link, a host down) the pane says so and attaches again at Enter or in 15 s. The dashboard asks
+again every `FLEET_REFRESH` s and at `ctrl-r` (*Dashboard*), lists the answer, and adds any window it lacks (D8): it
+closes none, so a host that doesn't answer keeps its window, and a window closed by hand comes back at the next ask.
+Its first pass draws the answer `up` just synced, so a start asks once.
 
-Each window carries `@fleet-target` (`<host> <guest session>`, how fleet finds it) and `@fleet-guest` (its name, on
-the pane border). Its pane runs `fleet _attach <host> <ip> <session> <via>`: `ssh -t` to the guest, `tmux -u attach -t
-=<session>`. There `C-b` is the guest's tmux. When the attach ends (a detach, a dropped link, a host down) the pane says
-so and attaches again at Enter or in 15 s; when the session is gone there (its agents ended: the attach script exits
-3) the pane ends and the window closes (D7). The dashboard asks again every `FLEET_REFRESH` s and at `ctrl-r` (*Dashboard*), lists the answer, and
-adds any window it lacks (D8): it closes none, so a host that doesn't answer keeps its windows, and a window closed by
-hand comes back at the next ask. Its first pass draws the answer `up` just synced, so a start asks once.
-
-No grouped session on the guest, though each laptop window shares its guest session's current window with any other
-client there (D18): workmux's status fails on a pane listed in two sessions (Clarification 31). One laptop window per
-guest session, so the laptop's own windows never pull each other's view.
+No grouped session on the guest (D18): workmux's status fails on a pane listed in two sessions (Clarification 31). One
+client per host here, moved between the guest's sessions by the pick.
 
 ## Dashboard
 
@@ -157,22 +158,26 @@ session's state directory (`list`, `header`, `msg`), from the last answer of `me
 - **A line per agent** of every host that answered (`ok` not false), each with a `pane_id`: hidden fields host, guest
   IP, the guest to go through (`-`, or under `--local` the own guest for another host's, D17), guest session and pane
   (fzf's `{1}` to `{5}`), then what shows: project (`(home)` for the `agents` session), host, status in colour
-  (working yellow, waiting bold red, done green) and task. Sorted by guest session, then host order. `--track
-  --id-nth=1,5` keeps the cursor on its agent (host and pane) across reloads.
-- **The header:** the asking guest and the time, each host's state (or `unreachable: <why>`), what the last pick did,
-  and the keys.
+  (working yellow, waiting bold red, done green) and task, each column as wide as its widest cell and three spaces
+  more. Sorted by guest session, then host order. `--track --id-nth=1,5` keeps the cursor on its agent (host and
+  pane) across reloads. The list's first line is the columns' titles (`PROJECT HOST STATUS TASK`, bold), fzf's
+  `--header-lines=1`, so it stays over the agents as they filter and scroll.
+- **The header:** the asking guest and the time, a table of each host's state (`HOST STATE FREE PSI LOAD/CPU AGENTS`,
+  or `unreachable: <why>`), what the last pick did, and the keys; columns, not `·` (Clarification 33).
 - **Asked again** every `FLEET_REFRESH` s (`every(N)`) and at `ctrl-r`, both as `bg-transform`, so the ask (ssh,
   seconds) never blocks the cursor or the typing: `fleet _ask` asks, syncs the windows (D8), writes the list, and
   answers fzf with `reload-sync` of the file and the header again. A tick forgets what the last pick said. Its first
   list is `up`'s answer (`answer`), so a start asks once.
 - **The preview,** `fleet _preview`: `tmux capture-pane -p -e -t <pane>` on the agent's guest over the shared
   connection, without the blank lines below the last written one, its foot when the preview is shorter.
-- **Enter,** `fleet _jump` (fzf's `transform`): `tmux select-window -t <pane> && tmux display -p -t <pane>
-  '#{session_name}'` on the guest, as `claudes` does with its start's pane; then `ensure_window` and this client
-  switched to that window. A window made for the pick opens its first attach on the pane (`attach_script`'s `p`),
-  since the home session's attach otherwise opens on the guest's own dashboard, undoing it. A failed select is said
-  in the header, by ssh's exit: 255, the host (or the guest between) doesn't answer; else the agent is gone since the
-  last ask. Then the hosts are asked again.
+- **Enter,** `fleet _jump` (fzf's `transform`), through `land` (which `claudes` shares): on the guest, `tmux display
+  -p -t <pane> '#{session_name}'` (none: exit 3, gone), `tmux select-window -t <pane>`, then the client tagged
+  `@fleet-client-<key>`, when it is still attached (name and pid), `switch-client -c <it> -t <pane>`, else exit 4.
+  Here this client goes to the host's window. On 4 (the window's attach not up yet, or from before the tag) the
+  window's attach is started again on the pane (`respawn-pane`), and a window missing is made with its first attach
+  on it (`attach_script`'s `p`), since the attach otherwise opens on the guest's own dashboard, undoing the pick. A
+  failure is said in the header, by ssh's exit: 255, the host (or the guest between) doesn't answer; else the agent is
+  gone since the last ask. Then the hosts are asked again.
 - `Esc` clears the filter; `C-c` ends fzf, which starts again on the list as it is.
 
 The dashboard is these functions alone (`dash_write`, `_header`, `_ask`, `_show`, `_preview`, `_jump`,
@@ -227,8 +232,8 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
 - **dotfiles, every slice:** `bash -n` and `shellcheck` on `fleet`; `bats tests/fleet.bats`, which runs against a
   private tmux server (`tmux -L fleet-test`, killed in teardown) with a stub `ssh` first on `PATH` that answers
   from `tests/fixtures/` by host or IP and command. The checks in the decisions table are its cases.
-- **Laptop, manual:** `fleet doctor` passes; `fleet` has the dashboard, each host's home and a window per project and
-  host, `C-a w` the tree; `claudes --repo <r> "<prompt>"` switches to the new agent's window (Clarification 31); an
+- **Laptop, manual:** `fleet doctor` passes; `fleet` has the dashboard and a window per host, nothing else (`C-a w`);
+  `claudes --repo <r> "<prompt>"` switches to the new agent's host window, on the agent (Clarification 31); an
   agent of each host picked on the dashboard lands on it, and `fleet --local`'s does the same on a host (D20);
   `fleet --local doctor` on each host reaches every other host's guest.
 - **nixed (slice 3):** its *Setup* check in the VM; on the host, `nixos-rebuild build`, then after the user's
@@ -528,3 +533,20 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
      change of the query, not before.
 
    Rewritten in the decisions above, *Dashboard*, *Testing*, *Contract consumed*, `README.md` and `fleet help`.
+33. **One window per host; the pick moves the guest's client; titled columns** (decisions 6, 8, 16, 20) — `folded`.
+   The user, 2026-12-21, after S2c's first look ("it looks nice"): no `·` as a separator (the pane border read
+   `dotfiles · nixos`); the outer tmux should stay the dashboard and the two machines, the pick jumping only in the
+   corresponding inner tmux; the dashboard in columns with titles and room between them ("agent-methodology collides
+   with nixos": the project column was 16 wide). And one terminal for the laptop on dwm's tag 5, not one per machine:
+   dwm's own `autostart.sh` (github.com/thodkatz/dwm, built from `~/repos/personal/dwm`) had opened an `ssh … fleet
+   --local` terminal per host; it now opens one alacritty running `fleet` (dwm `e331608`). So the project sessions
+   (`<fleet>/<project>`, Clarification 31) are gone, and with them the `<project> · <host>` names and the attach
+   script's exit 3 for an ended guest session: a host's window attaches the guest's tmux on `agents`, and the pick
+   switches that window's own client to the agent in whichever guest session it is. That client is found by a tag
+   its attach leaves (`set -sF @fleet-client-<key> '#{client_name} #{client_pid}'`, chained after `attach-session`,
+   which runs it as the new client): tried on tmux 3.8, `switch-client -c <name> -t <pane>` then moves it across
+   sessions, and a stale name or a gone pane fails with exit 1. The pid guards against a tty name reused by another
+   client. Columns are as wide as their widest cell and three spaces, the titles kept over the list as fzf's
+   `--header-lines=1`, which fzf 0.74.5 draws right above the agents, below the prompt.
+
+   Rewritten in the decisions above, *Layout*, *Dashboard*, *Testing*, `README.md`, `AGENTS.md` and `fleet help`.

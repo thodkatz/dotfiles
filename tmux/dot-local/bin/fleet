@@ -2,9 +2,9 @@
 # fleet: every agent session on the microVM guests of every host, in one tmux session tree (layout F). The list comes
 # from one guest's `methodology hosts --json` (agent-methodology; nixed's docs/work/any-host.md, S2b): a session
 # `fleet` with a `dashboard` window, an fzf list of every host's agents that lands on the one picked (S2c), and a window
-# per host named for it (that guest's own `agents` tmux session), and a session `fleet/<project>` per project with a
-# window `<project> · <host>` per host where it has agents, attaching that guest's `agents-<project>` session over ssh. `C-a w` is then one tree of projects and
-# hosts. The hosts are ~/.config/fleet/hosts; with --local, this host's guest, which reaches the others. `fleet
+# per host named for it, attaching that host's guest's tmux over ssh: the pick switches this client to the host's window
+# and that window's own client, in the guest's tmux, to the agent (Clarification 33). The hosts are
+# ~/.config/fleet/hosts; with --local, this host's guest, which reaches the others. `fleet
 # claudes` (the laptop's `claudes`) places a session as a guest's `methodology next` would, and shows it.
 # Design: docs/fleet-design.md in dotfiles.
 set -uo pipefail
@@ -26,8 +26,8 @@ fi
 mux_dir() { [ ${#MUX_OPTS[@]} = 0 ] || { mkdir -p "$STATE/ssh" && chmod 700 "$STATE/ssh"; }; }
 LOCAL=0
 # The layout this fleet builds, @fleet-booted-<session>'s value: `fleet` rebuilds a session another one built (an
-# older fleet's window per guest, or f's `home · <host>` names) or resurrect restored (no marker).
-LAYOUT=f2
+# older fleet's window per guest, f's `home · <host>` names, f2's session per project) or resurrect restored (no marker).
+LAYOUT=f3
 # How often the dashboard asks again, and syncs the windows to the answer (s)
 REFRESH=${FLEET_REFRESH:-15}
 # A guest that reaches another, under --local: the host trusts only its own guests, which trust each other
@@ -125,24 +125,28 @@ guests() {
 
 # --- the attach ----------------------------------------------------------
 
-# What a guest runs to be attached to its tmux session $1 (default `agents`, the home): a line saying so when there is
-# none. A project's session, `agents-<project>`, that is gone exits 3: its agents ended, and the window attaching it
-# closes. The home session gets a window `dashboard`, workmux's dashboard (started again after each jump, which ends
-# it), when it has none, swapped into the first place (window 0) when it isn't there; the attach opens on it when no
-# one else is attached, so Enter on an agent goes to its window; on pane $2 instead when one is named (the dashboard's
-# pick, or claudes' start, whose window was made for it: the dashboard would undo the pick).
+# What a guest runs to be attached to its tmux, on its home session `agents`: a line saying so when there is none. The
+# home session gets a window `dashboard`, workmux's dashboard (started again after each jump, which ends it), when it
+# has none, swapped into the first place (window 0) when it isn't there; the attach opens on it when no one else is
+# attached, so Enter on an agent goes to its window; on pane $1 instead when one is named, in whichever session it is
+# (the dashboard's pick, or claudes' start, whose attach is started for it: the dashboard would undo the pick). With a
+# key $2 (client_key), the client tags itself: server option @fleet-client-<key> is its name and pid, the client the
+# dashboard's pick switches to the agent (land).
 # Not `bash -l`: NixOS's /etc/profile resets PATH; workmux is in ~/.local/bin, off a non-login ssh's PATH.
 attach_script() {
-  printf 's=%q\n' "${1:-agents}"
-  printf 'p=%q\n' "${2:-}"
+  printf 'p=%q\n' "${1:-}"
+  printf 'k=%q\n' "${2:-}"
   cat <<'EOF'
 # no agents session yet: said plainly, not tmux's "no server running" or "can't find session". fleet starts none:
 # agent-methodology's launcher starts the server, with a clean environment for its panes
-if ! tmux has-session -t "=$s" 2>/dev/null; then
-  [ "$s" = agents ] || { echo "$s on $(hostname) is gone: its agents ended"; exit 3; }
+if ! tmux has-session -t =agents 2>/dev/null; then
   echo "no agents on $(hostname) yet: its tmux has no session agents (methodology next starts one)"; exit 1
 fi
-[ "$s" = agents ] || exec tmux -u attach -t "=$s"
+# tmux attached, the client tagged when there is a key
+att() {
+  if [ -n "$k" ]; then exec tmux -u "$@" \; set -sF "@fleet-client-$k" '#{client_name} #{client_pid}'; fi
+  exec tmux -u "$@"
+}
 wm=$(command -v workmux || echo "$HOME/.local/bin/workmux")
 if ! tmux list-windows -t =agents -F '#W' | grep -qx dashboard; then
   tmux new-window -d -t =agents: -n dashboard "while :; do $wm dashboard || sleep 5; done"
@@ -150,10 +154,10 @@ fi
 first=$(tmux list-windows -t =agents -F '#{window_index}' 2>/dev/null | head -n 1)
 [ -z "$first" ] || [ "$(tmux display -p -t =agents:dashboard '#{window_index}' 2>/dev/null)" = "$first" ] ||
   tmux swap-window -d -s =agents:dashboard -t "=agents:$first"
-[ -z "$p" ] || exec tmux -u attach -t =agents \; select-window -t "$p"
+[ -z "$p" ] || ! tmux has-session -t "$p" 2>/dev/null || att attach -t =agents \; select-window -t "$p" \; switch-client -t "$p"
 # on the dashboard, unless someone else is attached: the session's window is theirs too, and moving it moves their view
-if [ -z "$(tmux list-clients -t =agents 2>/dev/null)" ]; then exec tmux -u attach -t =agents \; select-window -t =agents:dashboard; fi
-exec tmux -u attach -t =agents
+if [ -z "$(tmux list-clients -t =agents 2>/dev/null)" ]; then att attach -t =agents \; select-window -t =agents:dashboard; fi
+att attach -t =agents
 EOF
 }
 
@@ -223,43 +227,60 @@ via_for() { if [ "$LOCAL" = 1 ] && [ "$1" != true ]; then echo "$ASKER"; else ec
 
 # --- the windows ---------------------------------------------------------
 
-# The window attaching guest session $2 of host $1: its id, nothing when there is none
-window_of() { tmx list-windows -a -F '#{window_id}	#{@fleet-target}' 2>/dev/null | awk -F'\t' -v k="$1 $2" '$2 == k { print $1; exit }'; }
-
-# ensure_window <host> <ip> <guest session> <via> [pane]: the window attaching it, made when missing (its first attach
-# on that pane, when named): `<host>` in the fleet session for the home `agents`, else `<project> · <host>` in the
-# project's session, `<fleet>/<project>`, made when missing (a client on it when its last window closes goes to the
-# session before, not out)
-ensure_window() {
-  local host=$1 ip=$2 gs=$3 via=$4 pane=${5:-} base s n p cmd
-  [ -z "$(window_of "$host" "$gs")" ] || return 0
-  base=$(default_session)
-  if [ "$gs" = agents ]; then s=$base n=$host; else s="$base/${gs#agents-}" n="${gs#agents-} · $host"; fi
-  cmd=$(self_cmd _attach "$host" "$ip" "$gs" "$via" ${pane:+"$pane"})
-  if tmx has-session -t "=$s" 2>/dev/null; then
-    p=$(tmx new-window -d -a -t "=$s:{end}" -n "$n" -P -F '#{pane_id}' "$cmd") || return 1
-  else
-    p=$(tmx new-session -d -s "$s" -n "$n" -x 200 -y 50 -P -F '#{pane_id}' "$cmd") || return 1
-    tmx set -t "=$s:" detach-on-destroy previous
-  fi
-  tmx set -w -t "$p" @fleet-target "$host $gs"
-  tmx set -w -t "$p" @fleet-guest "$n"
+# The window of host $1 in this fleet's session: its id, nothing when there is none
+window_of() {
+  tmx list-windows -t "=$(default_session)" -F '#{window_id}	#{@fleet-target}' 2>/dev/null | awk -F'\t' -v k="$1" '$2 == k { print $1; exit }'
 }
 
-# sync_windows: a window for each host's home and each guest session with agents in ANSWER (hosts_json's), in the
-# hosts' order; adds only: a window closes with its guest session (attach_script's exit 3), and an unreachable host's
-# stay, attaching again once it answers. One at a time (the dashboard's loop, `up`, `claudes`)
+# The tag of this fleet's clients in the guests' tmux (attach_script's key): this machine and session, as an option name
+client_key() { local k; k="$(local_host)-$(default_session)"; printf '%s\n' "${k//[^A-Za-z0-9_-]/_}"; }
+
+# ensure_window <host> <ip> <via> [pane]: the window `<host>` in this fleet's session, attaching that host's guest, made
+# when missing (its first attach on that pane, when named)
+ensure_window() {
+  local host=$1 ip=$2 via=$3 pane=${4:-} s p
+  [ -z "$(window_of "$host")" ] || return 0
+  s=$(default_session)
+  p=$(tmx new-window -d -a -t "=$s:{end}" -n "$host" -P -F '#{pane_id}' "$(self_cmd _attach "$host" "$ip" "$via" ${pane:+"$pane"})") || return 1
+  tmx set -w -t "$p" @fleet-target "$host"
+  tmx set -w -t "$p" @fleet-guest "$host"
+}
+
+# sync_windows: a window for each host in ANSWER (hosts_json's), in the hosts' order; adds only: an unreachable host's
+# stays, attaching again once it answers. One at a time (the dashboard's loop, `up`, `claudes`)
 sync_windows() {
-  local lock host ip loc gs
+  local lock host ip loc
   lock="$(state_dir)/sync.lock" || return 1
   (
     command -v flock >/dev/null && { exec 9>"$lock"; flock -w 30 9 || exit 1; }
-    while IFS=$'\t' read -r _ host ip loc gs; do
+    while IFS=$'\t' read -r host ip loc; do
       [ -n "$host" ] && [ -n "$ip" ] || continue
-      ensure_window "$host" "$ip" "$gs" "$(via_for "$loc")"
-    done < <(jq -r '.hosts[] | select(.host != null) | . as $h | "home\t\($h.host)\t\($h.ip // "")\t\($h.local)\tagents",
-      ([$h.sessions[]? | .session // empty | select(. != "agents")] | unique[] | "proj\t\($h.host)\t\($h.ip // "")\t\($h.local)\t\(.)")' <<<"$ANSWER")
+      ensure_window "$host" "$ip" "$(via_for "$loc")"
+    done < <(jq -r '.hosts[] | select(.host != null) | "\(.host)\t\(.ip // "")\t\(.local)"' <<<"$ANSWER")
   )
+}
+
+# land <host> <ip> <via> <pane>: the agent's window current in its guest session, and the client of this fleet's window
+# of its host there (tagged by its attach, client_key) switched to it, as the user's call has it (Clarification 33): the
+# view here stays on the host's window. When that client isn't there (the window missing, its attach not up yet, or
+# from before the tag), the window is made, or its attach started again, on the agent's pane. Prints the window's id,
+# then the agent's guest session. 255: the guest doesn't answer; 5: no window here; another failure: the pane is gone.
+land() {
+  local host=$1 ip=$2 via=$3 pane=$4 q out rc w
+  q=$(printf %q "$pane")
+  out=$(gssh mux "$ip" "$via" "tmux display -p -t $q '#{session_name}' || exit 3; tmux select-window -t $q; c=\$(tmux show -sv @fleet-client-$(client_key) 2>/dev/null); { [ -n \"\$c\" ] && tmux list-clients -F '#{client_name} #{client_pid}' | grep -qxF \"\$c\"; } || exit 4; tmux switch-client -c \"\${c% *}\" -t $q" </dev/null 2>/dev/null); rc=$?
+  case $rc in
+    0|4) ;;
+    *) return "$rc" ;;
+  esac
+  w=$(window_of "$host")
+  if [ -z "$w" ]; then
+    ensure_window "$host" "$ip" "$via" "$pane"; w=$(window_of "$host")
+  elif [ "$rc" = 4 ]; then
+    tmx respawn-pane -k -t "$w" "$(self_cmd _attach "$host" "$ip" "$via" "$pane")"
+  fi
+  [ -n "$w" ] || return 5
+  printf '%s\n%s\n' "$w" "$(head -n 1 <<<"$out")"
 }
 
 # --- the dashboard: an fzf list of every host's agents ---------------------
@@ -268,43 +289,57 @@ sync_windows() {
 # lines), `header` (each host's state), `msg` (what the last pick did). All of it is the functions below and
 # cmd__dashboard, so a dashboard of another make replaces them alone.
 
-# dash_write <ok>: `list` and `header` from ANSWER (hosts_json's), or, with ok 0, no agents and why. A line is
-# host, ip, the guest to go through, guest session and pane, tab-separated (hidden: fzf's {1} to {5}), then what shows:
-# project, host, status in colour, task. An unreachable host's agents aren't listed: its header line says so.
+# dash_write <ok>: `list` and `header` from ANSWER (hosts_json's), or, with ok 0, no agents and why. Both are columns
+# as wide as their widest cell, with a title line (the user's call, Clarification 33): the list's first line, its
+# titles, is fzf's --header-lines, kept above the agents as they scroll and filter. A line is host, ip, the guest to go
+# through, guest session and pane, tab-separated (hidden: fzf's {1} to {5}), then what shows: project, host, status in
+# colour, task. An unreachable host's agents aren't listed: its header line says so.
+DASH_TITLES=$'\t\t\t\t\t\e[1mPROJECT   HOST   STATUS   TASK\e[0m'
 dash_write() {
   local sd ok=$1 l h
   sd=$(state_dir) || return 1
   # this ask's own files: a tick and ctrl-r may overlap
   l="$sd/list.$$" h="$sd/header.$$"
   if [ "$ok" != 1 ]; then
-    : > "$l"
-    echo "fleet · $(date +%H:%M:%S) · no guest answered methodology hosts --json (fleet doctor says why); asking again" > "$h"
+    printf '%s\n' "$DASH_TITLES" > "$l"
+    echo "fleet   $(date +%H:%M:%S)   no guest answered methodology hosts --json (fleet doctor says why); asking again" > "$h"
   else
     jq -r --arg loc "$LOCAL" --arg asker "$ASKER" '
       def pad($n): tostring | if ($n - length) > 0 then . + (" " * ($n - length)) else . end;
       def clean: tostring | gsub("[\t\n]"; " ");
       def paint: if . == "working" then "\u001b[33m" elif . == "waiting" then "\u001b[1;31m"
         elif . == "done" then "\u001b[32m" else "" end;
+      def width($k; $title): [$title, (.[] | .[$k])] | map(length) | max + 3;
       [.hosts[] | select(.ok != false and .host != null and .ip != null) | . as $h
         | .sessions[]? | select(.pane_id != null)
-        | . + {host: $h.host, ip: $h.ip, via: (if $loc == "1" and $h.local != true then $asker else "-" end)}]
-      | sort_by(.session // "agents")[]
-      | (.session // "agents") as $s
-      | ($s | if . == "agents" then "(home)" else sub("^agents-"; "") end) as $p
-      | (.status // "-") as $st
-      | [.host, .ip, .via, $s, .pane_id,
-         ($p | clean | pad(16)) + (.host | pad(14)) + ($st | paint) + ($st | pad(9)) + "\u001b[0m"
-           + (.title // "" | clean | sub("^[^\\p{L}\\p{N}] "; ""))] | join("\t")' <<<"$ANSWER" > "$l" || { rm -f -- "$l"; return 1; }
+        | (.session // "agents") as $s
+        | {host: $h.host, ip: $h.ip, via: (if $loc == "1" and $h.local != true then $asker else "-" end), s: $s,
+           pane: .pane_id, p: ($s | if . == "agents" then "(home)" else sub("^agents-"; "") end | clean),
+           st: (.status // "-" | clean), task: (.title // "" | clean | sub("^[^\\p{L}\\p{N}] "; ""))}]
+      | sort_by(.s)
+      | width("p"; "PROJECT") as $pw | width("host"; "HOST") as $hw | width("st"; "STATUS") as $sw
+      | (["", "", "", "", "", "\u001b[1m" + ("PROJECT" | pad($pw)) + ("HOST" | pad($hw)) + ("STATUS" | pad($sw)) + "TASK\u001b[0m"]
+          | join("\t")),
+        (.[] | [.host, .ip, .via, .s, .pane,
+          (.p | pad($pw)) + (.host | pad($hw)) + (.st | paint) + (.st | pad($sw)) + "\u001b[0m" + .task] | join("\t"))
+      ' <<<"$ANSWER" > "$l" || { rm -f -- "$l"; return 1; }
     jq -r --arg now "$(date +%H:%M:%S)" --arg asked "${ASKER_GUEST:-?} ($ASKER_HOST)" '
       def pad($n): tostring | if ($n - length) > 0 then . + (" " * ($n - length)) else . end;
       def gib: if . == null then "?" else ((. / 1024 * 10 | round) / 10 | tostring) + " GiB" end;
       def num: if . == null then "?" else ((. * 100 | round) / 100 | tostring) end;
-      "fleet · \($now) · from \($asked)",
-      (.hosts[] | (.host // "?" | pad(14)) + (if .ok == false then "unreachable: \(.error // "?")"
-        else (if .out then .out elif .veto then "vetoed: " + .veto else "ok" end)
-          + " · \(.free_mib | gib) free · PSI \(.psi_some60 | num) % · load \(.load_per_cpu | num)/CPU · \(.sessions // [] | length) agents"
-        end))' <<<"$ANSWER" > "$h" || { rm -f -- "$l" "$h"; return 1; }
-    [ -s "$l" ] || echo "no agents" >> "$h"
+      [.hosts[] | {host: (.host // "?"), down: (.ok == false), error: (.error // "?"),
+         state: (if .out then .out elif .veto then "vetoed: " + .veto else "ok" end), free: (.free_mib | gib),
+         psi: ((.psi_some60 | num) + " %"), load: (.load_per_cpu | num), n: (.sessions // [] | length | tostring)}] as $r
+      | def width($k; $title): [$title, ($r[] | select($k == "host" or (.down | not)) | .[$k])] | map(length) | max + 3;
+      width("host"; "HOST") as $hw | width("state"; "STATE") as $stw | width("free"; "FREE") as $fw
+      | width("psi"; "PSI") as $pw | width("load"; "LOAD/CPU") as $lw
+      | "fleet   \($now)   from \($asked)",
+        "\u001b[1m" + ("HOST" | pad($hw)) + ("STATE" | pad($stw)) + ("FREE" | pad($fw)) + ("PSI" | pad($pw))
+          + ("LOAD/CPU" | pad($lw)) + "AGENTS\u001b[0m",
+        ($r[] | (.host | pad($hw)) + (if .down then "unreachable: " + .error
+          else (.state | pad($stw)) + (.free | pad($fw)) + (.psi | pad($pw)) + (.load | pad($lw)) + .n end))
+      ' <<<"$ANSWER" > "$h" || { rm -f -- "$l" "$h"; return 1; }
+    [ "$(wc -l < "$l")" -gt 1 ] || echo "no agents" >> "$h"
   fi
   if ! { mv -f "$l" "$sd/list" && mv -f "$h" "$sd/header"; }; then rm -f -- "$l" "$h"; return 1; fi
 }
@@ -314,7 +349,7 @@ cmd__header() {
   local sd; sd=$(state_dir) || return 1
   cat "$sd/header" 2>/dev/null
   [ ! -s "$sd/msg" ] || cat "$sd/msg"
-  echo "Enter: go to the agent · type: filter · ctrl-r: ask again · C-a w: the tree"
+  echo "Enter: go to the agent    type: filter    Esc: clear it    ctrl-r: ask again    C-a w: the windows"
 }
 
 # fleet _ask <cached|now|tick>: ask the hosts again (cached: up's answer, once, when there is one), sync the windows to
@@ -334,7 +369,8 @@ cmd__ask() {
   printf 'reload-sync(%s)+transform-header(%s)\n' "$(self_cmd _show)" "$(self_cmd _header)"
 }
 
-cmd__show() { local sd; sd=$(state_dir) && cat "$sd/list" 2>/dev/null; }
+# the list, its first line the titles (fzf's --header-lines) even when there is none yet
+cmd__show() { local sd; sd=$(state_dir) || return 1; cat "$sd/list" 2>/dev/null || printf '%s\n' "$DASH_TITLES"; }
 
 # Why a guest command failed, by its exit: ssh's own 255 is the guest (or, under --local, the host's guest between)
 # not answering; anything else is tmux's, the pane gone
@@ -354,29 +390,23 @@ cmd__preview() {
        END { for (i = 1; i <= last; i++) print l[i] }' <<<"$out" | tail -n "${FZF_PREVIEW_LINES:-40}"
 }
 
-# fleet _jump <host> <ip> <via> <guest session> <pane>: the agent's window current in its guest session (by its pane,
-# as claudes does), the window attaching that session made when missing, and this client switched to it; then, for
-# fzf's transform, the header again. An agent gone, or its host not answering, is said, and the hosts asked again.
+# fleet _jump <host> <ip> <via> <pane>: this client on the host's window, its guest's tmux there on the agent (land); then,
+# for fzf's transform, the header again. An agent gone, or its host not answering, is said, and the hosts asked again.
 cmd__jump() {
-  local host=$1 ip=$2 via=$3 gs=$4 pane=$5 sd out rc w
+  local host=$1 ip=$2 via=$3 pane=$4 sd out rc w gs
   sd=$(state_dir) || return 1
   [ -n "$pane" ] && [ -n "$ip" ] || { printf 'bg-transform(%s)\n' "$(self_cmd _ask now)"; return 0; }
-  out=$(gssh mux "$ip" "$via" "tmux select-window -t $(printf %q "$pane") && tmux display -p -t $(printf %q "$pane") '#{session_name}'" </dev/null 2>/dev/null); rc=$?
+  out=$(land "$host" "$ip" "$via" "$pane"); rc=$?
   if [ "$rc" != 0 ]; then
-    echo "$(gone_or_down "$rc" "$host"): asking again" > "$sd/msg"
+    if [ "$rc" = 5 ]; then echo "no window for $host here: asking again"; else echo "$(gone_or_down "$rc" "$host"): asking again"; fi > "$sd/msg"
     printf 'transform-header(%s)+bg-transform(%s)\n' "$(self_cmd _header)" "$(self_cmd _ask now)"
     return 0
   fi
-  [ -z "$out" ] || gs=$out
-  ensure_window "$host" "$ip" "$gs" "$via" "$pane"
-  w=$(window_of "$host" "$gs")
-  if [ -z "$w" ]; then
-    echo "no window for $gs of $host" > "$sd/msg"
-  else
-    tmx select-window -t "$w" 2>/dev/null
-    tmx switch-client -t "$w" 2>/dev/null
-    echo "went to $(tmx display -p -t "$w" '#W' 2>/dev/null) (pane $pane)" > "$sd/msg"
-  fi
+  { read -r w; read -r gs; } <<<"$out"
+  tmx select-window -t "$w" 2>/dev/null
+  tmx switch-client -t "$w" 2>/dev/null
+  if [ "${gs:-agents}" = agents ]; then gs='(home)'; else gs=${gs#agents-}; fi
+  echo "went to $gs on $host (pane $pane)" > "$sd/msg"
   printf 'transform-header(%s)\n' "$(self_cmd _header)"
 }
 
@@ -395,14 +425,14 @@ attach_guest() {
   local ip=${3:-}
   [ -n "$ip" ] || ip=$(guest_ip "$1" "$2")
   [ -n "$ip" ] || return 1
-  gssh tty "$ip" - "$(attach_script agents)"
+  gssh tty "$ip" - "$(attach_script)"
 }
 
 # --- commands ------------------------------------------------------------
 
-# The session: `dashboard`, then a window per host's home and per project's guest session (sync_windows). A session
-# another layout built, or resurrect restored, is rebuilt with its project sessions (never from inside it, which would
-# kill this fleet with it); one this layout built is left as it is.
+# The session: `dashboard`, then a window per host (sync_windows). A session another layout built, or resurrect
+# restored, is rebuilt, an older layout's project sessions `<session>/<project>` gone with it (never from inside one of
+# them, which would kill this fleet with it); one this layout built is left as it is.
 cmd_up() {
   local s x
   s=$(default_session)
@@ -491,17 +521,15 @@ cmd_doctor() {
   return "$fail"
 }
 
-# Pane command of a window: guest session <session> of <host> at <ip> (through guest <via> under --local, `-` none),
-# attached (the first time on [pane], the agent it was made for), then again after a detach, a dropped link or a host
-# down, at Enter or in 15 s. Exits when the session is gone there (its agents ended): the window closes with it. There
-# `C-b` is the guest's tmux (`C-b d` comes back here).
+# Pane command of a host's window: the tmux of <host>'s guest at <ip> (through guest <via> under --local, `-` none),
+# attached, its client tagged for the dashboard's picks (the first time on [pane], the agent it was started for), then
+# again after a detach, a dropped link or a host down, at Enter or in 15 s. There `C-b` is the guest's tmux (`C-b d`
+# comes back here).
 cmd__attach() {
-  local host=$1 ip=$2 gs=${3:-agents} via=${4:--} pane=${5:-} rc label
-  if [ "$gs" = agents ]; then label=$host; else label="${gs#agents-} · $host"; fi
+  local host=$1 ip=$2 via=${3:--} pane=${4:-}
   while :; do
-    gssh tty "$ip" "$via" "$(attach_script "$gs" "$pane")"; rc=$?; pane=''   # the pane on the first attach only
-    [ "$rc" != 3 ] || exit 0
-    echo "[fleet] $label not attached; Enter or 15 s attaches again"
+    gssh tty "$ip" "$via" "$(attach_script "$pane" "$(client_key)")"; pane=''   # the pane on the first attach only
+    echo "[fleet] $host not attached; Enter or 15 s attaches again"
     read -r -t 15 _ || true
   done
 }
@@ -517,13 +545,13 @@ cmd__dashboard() {
     if ! command -v fzf >/dev/null; then
       clear 2>/dev/null || true; cmd__header; echo "fleet's dashboard needs fzf here (fleet doctor)"; sleep "$REFRESH"; cmd__ask now >/dev/null; continue
     fi
-    fzf --ansi --layout=reverse --no-sort --track --id-nth=1,5 --delimiter='\t' --with-nth=6.. \
+    fzf --ansi --layout=reverse --no-sort --track --id-nth=1,5 --delimiter='\t' --with-nth=6.. --header-lines=1 \
       --with-shell 'bash -c' --prompt 'agent> ' --header "$(cmd__header)" --header-first \
       --preview "$(self_cmd _preview) {1} {2} {3} {5}" --preview-window 'down,55%,border-top' \
       --bind "every($REFRESH):bg-transform:$(self_cmd _ask tick)" \
       --bind "ctrl-r:bg-transform:$(self_cmd _ask now)" \
       --bind 'esc:clear-query' \
-      --bind "enter:transform:$(self_cmd _jump) {1} {2} {3} {4} {5}" < "$sd/list"
+      --bind "enter:transform:$(self_cmd _jump) {1} {2} {3} {5}" < "$sd/list"
     sleep 0.2
   done
 }
@@ -568,13 +596,13 @@ CLAUDES_USAGE='usage: claudes [--repo R] [--host H] [--attended | --unattended] 
 # fleet claudes (the laptop's claudes): a person's start on whichever host the pick chooses. The pick runs in a guest
 # (methodology hosts --pick, agent-methodology), the start in the chosen guest's clone of the repo, as a guest's own
 # claudes would (methodology next, AGENT_PLACED_FROM: it shows nothing there), and this terminal is switched to the
-# window of its project and host, on its agent's window (its @@pane). --unattended's is started and shown nowhere, as a
+# window of its host, the guest's tmux there on its agent's window (its @@pane). --unattended's is started and shown nowhere, as a
 # guest's own. The repo: --repo, else the main checkout's folder of the git checkout the cwd is in, else the folder of
 # ~/repos (FLEET_REPOS) the cwd is in; the guest's main checkout of it,
 # which the chosen guest clones first when it has none, and fetches (methodology clones --ensure, from the origin the
 # pick names: nixed's any-host S3, so the start is the forge's current state)
 cmd_claudes() {
-  local repo='' host='' unatt=0 fwd=() root cwd pick th tip why org ens via cmd log rc pane gs w
+  local repo='' host='' unatt=0 fwd=() root cwd pick th tip why org ens via cmd log rc pane out w
   while [ $# -gt 0 ]; do
     case $1 in
       --repo|--host) [ $# -ge 2 ] && [ -n "$2" ] || die "$CLAUDES_USAGE"
@@ -621,12 +649,11 @@ cmd_claudes() {
   cmd_up >/dev/null || exit 1
   if [ "$unatt" = 1 ]; then hosts_json && sync_windows; return 0; fi
   [ -n "$pane" ] || { echo "claudes: $th named no pane to show (its agent-methodology predates @@pane, or the start was slow): the dashboard lists it" >&2; return 0; }
-  # its agent's window current in its guest session, which the window here attaches
-  gs=$(gssh mux "$tip" "$via" "tmux select-window -t $(printf %q "$pane") && tmux display -p -t $(printf %q "$pane") '#{session_name}'" </dev/null 2>/dev/null) ||
-    die "claudes: its pane $pane on $th is gone already"
-  ensure_window "$th" "$tip" "$gs" "$via" "$pane"
-  w=$(window_of "$th" "$gs")
-  [ -n "$w" ] || die "claudes: no window for $gs of $th"
+  # the host's window here, its guest's tmux there on the agent
+  out=$(land "$th" "$tip" "$via" "$pane"); rc=$?
+  [ "$rc" != 5 ] || die "claudes: no window for $th"
+  [ "$rc" = 0 ] || die "claudes: its pane $pane on $th: $(gone_or_down "$rc" "$th")"
+  w=$(head -n 1 <<<"$out")
   show_window "$w"
 }
 
@@ -636,11 +663,10 @@ usage: fleet [--local] [command]
 
   (none), attach [GUEST]
                 the fleet session, started if needed: a dashboard of every
-                host's agents (Enter lands on one, typing filters, ctrl-r
-                asks again), a window per host (<host>) and a session
-                per project with a window per host (<project> · <host>); a
-                GUEST named, or the one guest of one host: its tmux, attached
-                from this terminal
+                host's agents (Enter lands on one: its host's window here,
+                its guest's tmux on the agent; typing filters, ctrl-r asks
+                again) and a window per host; a GUEST named, or the one guest
+                of one host: its tmux, attached from this terminal
   claudes [--repo R] [--host H] [methodology next's flags] ["<prompt>"]
                 a session on the host the pick chooses, this terminal switched
                 to it (the laptop's `claudes` runs this)
@@ -652,8 +678,8 @@ usage: fleet [--local] [command]
 --local: from this host's guest (/etc/agentvm/projects.json), which reaches the
 other hosts' guests; session fleet-<host>.
 Hosts: ~/.config/fleet/hosts, one ssh destination per line (theo@nixos).
-C-a w: the tree of projects and hosts. In a window, C-b is that guest's tmux:
-C-b w its agents, C-b d detaches (Enter attaches again).
+C-a w: the dashboard and the hosts. In a host's window, C-b is that guest's
+tmux: C-b w its agents, C-b d detaches (Enter attaches again).
 EOF
 }
 
