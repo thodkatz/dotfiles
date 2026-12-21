@@ -593,6 +593,22 @@ show_window() {
   else exec tmux ${FLEET_TMUX_SOCKET:+-L "$FLEET_TMUX_SOCKET"} attach -t "=$s"; fi
 }
 
+# The origin URL of this machine's checkout of repo $1: the one the cwd is in, else ~/repos/$1 or ~/repos/<folder>/$1.
+# Nothing for a local path, which a guest can't clone, nor for a URL with a password or token in it, which stays here
+repo_origin() {
+  local d c u root
+  root=$(realpath -m "${FLEET_REPOS:-$HOME/repos}")
+  for d in . "$root/$1" "$root"/*/"$1"; do
+    c=$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || continue
+    [ "$(basename "$(dirname "$c")")" = "$1" ] || continue
+    u=$(git -C "$d" remote get-url origin 2>/dev/null) || continue
+    case $u in
+      file://*|/*|.*|*://*:*@*|http://*@*|https://*@*) ;;
+      *:*) printf '%s\n' "$u"; return 0 ;;
+    esac
+  done
+}
+
 CLAUDES_USAGE='usage: claudes [--repo R] [--host H] [--attended | --unattended] [--agent K] [--model M] [--artifact] ["<prompt>"]'
 
 # fleet claudes (the laptop's claudes): a person's start on whichever host the pick chooses. The pick runs in a guest
@@ -602,9 +618,10 @@ CLAUDES_USAGE='usage: claudes [--repo R] [--host H] [--attended | --unattended] 
 # guest's own. The repo: --repo, else the main checkout's folder of the git checkout the cwd is in, else the folder of
 # ~/repos (FLEET_REPOS) the cwd is in; the guest's main checkout of it,
 # which the chosen guest clones first when it has none, and fetches (methodology clones --ensure, from the origin the
-# pick names: nixed's any-host S3, so the start is the forge's current state)
+# pick names: nixed's any-host S3, so the start is the forge's current state). That origin: the asked guest's clone's,
+# else this machine's checkout's (repo_origin), so a repo no guest has yet can start
 cmd_claudes() {
-  local repo='' host='' unatt=0 fwd=() root cwd pick th tip why org ens via cmd log rc pane out w
+  local repo='' host='' unatt=0 fwd=() root cwd pick th tip why org mine ens via cmd log rc pane out w
   while [ $# -gt 0 ]; do
     case $1 in
       --repo|--host) [ $# -ge 2 ] && [ -n "$2" ] || die "$CLAUDES_USAGE"
@@ -631,14 +648,20 @@ cmd_claudes() {
   [ -n "$repo" ] || die "claudes: which repo? Run it in a git checkout or in $(realpath -m "${FLEET_REPOS:-$HOME/repos}")/<repo>, or claudes --repo <repo>"
   case $repo in */*|.*) die "claudes: no repo $repo" ;; esac
   local why0; why0=$(source_missing); [ -z "$why0" ] || die "$why0"
-  # the pick, on the first guest that answers; its origin from its own clone, when it has one
-  cmd="o=\$(git -C /workspace/$(printf %q "$repo") remote get-url origin 2>/dev/null); methodology hosts --pick --repo $(printf %q "$repo")\${o:+ --origin \"\$o\"}${host:+ --host $(printf %q "$host")} --json"
+  # the pick, on the first guest that answers; its origin from its own clone, when it has one, else from this machine's
+  mine=$(repo_origin "$repo")
+  cmd="o=\$(git -C /workspace/$(printf %q "$repo") remote get-url origin 2>/dev/null)${mine:+ || o=$(printf %q "$mine")}; methodology hosts --pick --repo $(printf %q "$repo")\${o:+ --origin \"\$o\"}${host:+ --host $(printf %q "$host")} --json"
   ask_guest 'type == "object"' "$cmd" || die "claudes: no guest answered methodology hosts --pick (fleet doctor says why)"
   pick=$ANSWER
   [ -z "$(jq -r '.error // empty' <<<"$pick")" ] || die "claudes: $(jq -r .error <<<"$pick")"
   th=$(jq -r '.host // empty' <<<"$pick"); tip=$(jq -r '.ip // empty' <<<"$pick"); why=$(jq -r '.why // empty' <<<"$pick")
   org=$(jq -r '.origin // empty' <<<"$pick")
   [ -n "$th" ] && [ -n "$tip" ] || { th=$ASKER_HOST tip=$ASKER; }
+  # no clone on the host chosen, and a pick that names no origin (no host fits): this machine's, or nothing to start in
+  if [ -z "$org" ] && jq -e --arg h "$th" 'any(.hosts[]?; .host == $h and .clone == false)' <<<"$pick" >/dev/null; then
+    [ -n "$mine" ] || die "claudes: no guest to start $repo in: $th has no clone of it, and no checkout here names an origin a guest can clone (git remote -v). Push it to a forge first, or run plain claude here"
+    org=$mine
+  fi
   via=-; [ "$LOCAL" != 1 ] || [ "$tip" = "$ASKER" ] || via=$ASKER
   echo "claudes: $repo on $th ($tip)${why:+: $why}"
   ens=; [ -z "$org" ] || ens="methodology clones --ensure $(printf %q "$repo") $(printf %q "$org") && "

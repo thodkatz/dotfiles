@@ -244,6 +244,10 @@ the guest's tmux nests in fleet's: `C-a` is fleet's, `C-b` the guest's.
   `--host <name>` picks the host; `--unattended` starts it and shows nothing, as in a guest; the rest of `methodology
   next`'s flags (`--attended`, `--agent`, `--model`, `--artifact`, the prompt) go through. A guest whose
   agent-methodology predates `@@pane` (#298) starts it but can't say where: the dashboard lists it.
+  A repo no guest has yet is cloned in the chosen one, from the `origin` of the laptop's checkout (the one you are in,
+  else `~/repos/<repo>` or `~/repos/<folder>/<repo>`): what is on the forge, not the laptop's uncommitted or unpushed
+  changes. **The laptop is never a target:** the pick is among the hosts' guests. To work on the laptop's own files, run
+  plain `claude` there.
 
 The hosts are in `~/.config/fleet/hosts` (one ssh destination per line, from this package).
 

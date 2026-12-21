@@ -190,9 +190,12 @@ else the main checkout's folder of the git checkout the cwd is in (a worktree's 
 `~/repos/personal`, so a folder of `~/repos` alone named `personal`), else the folder under `FLEET_REPOS` (`~/repos`)
 the cwd is in.
 1. The pick, on the guest asked first (D15): `methodology hosts --pick --repo R [--origin <its clone's>] [--host H]
-   --json`. An error ends it, said; no host chosen (one host) is the guest asked.
+   --json`. With no clone there, the origin is this machine's checkout's (the cwd's, else the one under `FLEET_REPOS`;
+   never a local path or a URL with a password or token), so a repo no guest has can start (2026-12-21: `claudes` in the laptop's
+   dwm found no host). An error ends it, said; no host chosen (one host) is the guest asked.
 2. The start, in the chosen guest: `cd /workspace/R && AGENT_PLACED_FROM=<this machine> methodology next <the rest>`,
-   its output shown but for the `@@` lines. When the pick names an origin (`.origin`: the asked guest has a clone), it
+   its output shown but for the `@@` lines. When the pick names an origin (`.origin`), or the host chosen has no clone (this
+   machine's origin then; with none, it ends here, said), it
    is preceded by `methodology clones --ensure R <origin>`: the chosen guest clones R when it has none, and fetches it,
    so the start is the forge's current state (nixed's any-host S3, agent-methodology#299). A placed start shows nothing there (agent-methodology's `show`); an
    attended one prints `@@pane <id>` once its pane is known (agent-methodology#298).

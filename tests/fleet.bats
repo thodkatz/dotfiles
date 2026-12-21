@@ -419,6 +419,34 @@ wait_log() {
   grep -q 'agentvm@192.168.123.51 methodology clones --ensure nixed http://agent-broker.internal:8702/thodkatz/nixed.git && cd /workspace/nixed && AGENT_PLACED_FROM=laptop methodology next --unattended go' "$FLEET_FIXTURES/ssh.log"
 }
 
+@test "claudes: a repo no guest has: this machine's checkout names the origin; with none a guest can clone, said, nothing started" {
+  local o=git@github.com:thodkatz/dwm.git d=$BATS_TEST_TMPDIR/repos/personal/dwm
+  export FLEET_REPOS=$BATS_TEST_TMPDIR/repos FLEET_HOSTNAME=laptop
+  git init -q "$d"; git -C "$d" remote add origin "$o"
+  # no host fits (as with no origin, or every host vetoed): the pick names none, and the host chosen has no clone
+  echo '{"host": "nixos", "ip": "192.168.122.51", "local": true, "me": "nixos", "why": "no host fits (x); here, as before", "hosts": [{"host": "nixos", "clone": false}]}' > "$FLEET_FIXTURES/pick.json"
+  cd "$d"
+  run "$FLEET" claudes --unattended "go"
+  [ "$status" -eq 0 ]
+  grep 'methodology hosts --pick' "$FLEET_FIXTURES/ssh.log" | grep -qF "|| o=$o; methodology hosts --pick --repo dwm"
+  grep -qF "methodology clones --ensure dwm $o && cd /workspace/dwm && AGENT_PLACED_FROM=laptop methodology next --unattended go" "$FLEET_FIXTURES/ssh.log"
+  # from anywhere, by name
+  cd "$BATS_TEST_TMPDIR"; : > "$FLEET_FIXTURES/ssh.log"
+  run "$FLEET" claudes --repo dwm --unattended "go"
+  [ "$status" -eq 0 ]
+  grep -qF "methodology clones --ensure dwm $o && " "$FLEET_FIXTURES/ssh.log"
+  # a path of this machine, a URL with a password or a token, no remote: none of them reaches a guest
+  for o in /srv/dwm.git https://me:secret@example.com/me/dwm.git https://secret@example.com/me/dwm.git ''; do
+    git -C "$d" remote remove origin; [ -z "$o" ] || git -C "$d" remote add origin "$o"
+    : > "$FLEET_FIXTURES/ssh.log"
+    run "$FLEET" claudes --repo dwm --unattended "go"
+    [ "$status" -eq 1 ]
+    [[ "$output" == 'fleet: claudes: no guest to start dwm in: nixos has no clone of it'* ]]
+    ! grep -qE 'methodology next|secret|/srv/dwm' "$FLEET_FIXTURES/ssh.log" || false
+    git -C "$d" remote get-url origin >/dev/null 2>&1 || git -C "$d" remote add origin x
+  done
+}
+
 @test "claudes: --unattended starts and shows nothing; --repo and --host go where they say; no repo is said" {
   FLEET_HOSTNAME=laptop run "$FLEET" claudes --repo everse --host nixos --unattended "go"
   [ "$status" -eq 0 ]
