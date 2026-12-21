@@ -5,7 +5,13 @@
 setup() {
   ROOT=$(cd "$BATS_TEST_DIRNAME/.." && pwd)
   RENDER=$ROOT/claude/dot-config/agent-methodology/statusline-render
-  NO_PL_PATH=$(tr ':' '\n' <<<"$PATH" | while read -r d; do [ -x "$d/claude-powerline" ] || printf '%s:' "$d"; done)
+  # PATH with a folder of links in place of each one that has claude-powerline, which on NixOS has bash and the rest too
+  NO_PL_PATH=$(tr ':' '\n' <<<"$PATH" | while read -r d; do
+    if [ -x "$d/claude-powerline" ]; then
+      l=$(mktemp -d "$BATS_TEST_TMPDIR/nopl.XXXXXX"); ln -s "$d"/* "$l/"; unlink "$l/claude-powerline"; d=$l
+    fi
+    printf '%s:' "$d"
+  done)
   export PATH="$ROOT/tests/stub:$PATH"
   export HOME=$BATS_TEST_TMPDIR/home   # no real ~/.local/bin/claude-powerline
   mkdir -p "$HOME"
