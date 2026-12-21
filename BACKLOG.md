@@ -52,3 +52,6 @@ Due soon: what someone said to do next, and what waits on the user. Keep it shor
   dropping it from PATH leaves `render` without its tools (exit 127). The tests want a stub PATH without the
   tool, not one without its folder. Seen 2026-12-08, not caused by repos-pull's change; waits: the laptop runs
   them fine, presumably (not checked).
+- Rotate the wallpapers: `screen-layout` always sets `jazz.png` and `musashi.jpg`; the package's others (landscape
+  `sky.png`, `tomatsu_cloud_sea.jpg`; portrait `musashi_vol2.jpg`, `musashi_vol3.jpg`) are kept for it. From the
+  2026-12-21 tidy-up; waits: the user may want it, hasn't asked for it.
