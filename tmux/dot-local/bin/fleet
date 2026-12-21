@@ -4,7 +4,8 @@
 # `fleet` with a `dashboard` window, an fzf list of every host's agents that lands on the one picked (S2c), and a window
 # per host named for it, attaching that host's guest's tmux over ssh: the pick switches this client to the host's window
 # and that window's own client, in the guest's tmux, to the agent (Clarification 33). The hosts are
-# ~/.config/fleet/hosts; with --local, this host's guest, which reaches the others. `fleet
+# ~/.config/fleet/hosts; with --local, this host's guest, which reaches the others. On the laptop its own microVM is a
+# host too, `laptop` (Clarification 35), when it has one. `fleet
 # claudes` (the laptop's `claudes`) places a session as a guest's `methodology next` would, and shows it.
 # Design: docs/fleet-design.md in dotfiles.
 set -uo pipefail
@@ -123,6 +124,74 @@ guests() {
   rm -rf "$tmp"
 }
 
+# --- the laptop's own microVM ----------------------------------------------
+# agentvm's SmolVM guest on this machine, whose /workspace is ~/repos: host `laptop` in the view (Clarification 35), never
+# under --local. It is no pool guest (the hosts can't reach it), so fleet asks it itself, over its sshd, which agentvm
+# forwards to a port of localhost: its address here is `localhost:<port>`, and gssh knows it by that. It can be off:
+# only smolvm is asked whether it runs, since agentvm's own wrappers start a stopped one.
+
+repos_root() { realpath -m "${FLEET_REPOS:-$HOME/repos}"; }
+
+# The folder of agentvm's wrappers: vmssh's on PATH, else a checkout in ~/repos or a folder of it (vminit puts it on
+# PATH in ~/.zshrc, which the login shell dwm starts fleet in doesn't read)
+agentvm_dir() {
+  local v d root
+  root=$(repos_root)
+  v=$(command -v vmssh) && v=$(readlink -f "$v")
+  for d in "${v%/*}" "$root/agentvm" "$root"/*/agentvm; do
+    [ -n "$d" ] && [ -x "$d/vmssh" ] && [ -r "$d/lib/agentvm-run.sh" ] && { printf '%s\n' "$d"; return 0; }
+  done
+  return 1
+}
+
+# laptop_find: sets LVM (the machine's name: ~/repos', agentvm-repos, else the only one), LVM_STATE (smolvm's: running,
+# stopped, …) and LVM_IP (localhost:<port>). 1 when this machine has none, LVM_WHY saying why. It starts nothing.
+LVM='' LVM_STATE='' LVM_IP='' LVM_WHY=''
+laptop_find() {
+  local dir out port
+  LVM='' LVM_STATE='' LVM_IP=''
+  [ "$LOCAL" != 1 ] || { LVM_WHY='--local'; return 1; }
+  command -v smolvm >/dev/null || { LVM_WHY='no smolvm on PATH'; return 1; }
+  dir=$(agentvm_dir) || { LVM_WHY="no agentvm (vmssh) on PATH or in $(repos_root)"; return 1; }
+  out=$(timeout 5 smolvm machine ls --json </dev/null 2>/dev/null) || { LVM_WHY='smolvm machine ls --json failed'; return 1; }
+  read -r LVM LVM_STATE < <(jq -r --arg n "agentvm-$(basename "$(repos_root)")" '
+    [.[]? | select(.name | startswith("agentvm-"))]
+    | (map(select(.name == $n))[0] // if length == 1 then .[0] else empty end) | "\(.name) \(.state)"' 2>/dev/null <<<"$out")
+  [ -n "$LVM" ] || { LVM_WHY='smolvm lists no agentvm machine for it'; return 1; }
+  # shellcheck source=/dev/null # agentvm's: the port is its own rule, from the machine's name
+  port=$(. "$dir/lib/agentvm-run.sh" >/dev/null 2>&1 && _agentvm_ssh_port "$LVM" 2>/dev/null)
+  [ -n "$port" ] || { LVM_WHY="agentvm in $dir names no ssh port"; return 1; }
+  LVM_IP=localhost:$port
+}
+
+# Start the machine laptop_find found, or make a running one's sshd answer: agentvm's vmssh, whose steps a guest needs
+# after a boot (DNS, the agents' logins, sshd), more than its vmstart does. Only ever at a person's word.
+laptop_boot() { "$(agentvm_dir)/vmssh" --name "$LVM" -c true; }
+
+# The laptop as a host of the answer, on one line; nothing when it has no machine. Off, or not answering: ok false, as an
+# unreachable host. Its memory, pressure and load are this machine's own, as a host's status file has the host's
+laptop_entry() {
+  local out free psi load
+  laptop_find || return 0
+  if [ "$LVM_STATE" != running ]; then
+    jq -nc --arg g "$LVM" --arg ip "$LVM_IP" '{host: "laptop", guest: $g, ip: $ip, local: false, ok: false, off: true, error: "off"}'
+    return
+  fi
+  if ! out=$(gssh mux "$LVM_IP" - "$HOSTS_CMD" </dev/null 2>/dev/null) || ! jq -e '.hosts[0]' >/dev/null 2>&1 <<<"$out"; then
+    jq -nc --arg g "$LVM" --arg ip "$LVM_IP" '{host: "laptop", guest: $g, ip: $ip, local: false, ok: false,
+      error: "its microVM runs but gives no answer over ssh (Enter in its window)"}'
+    return
+  fi
+  free=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null)
+  psi=$(sed -n 's/^some.* avg60=\([0-9.]*\).*/\1/p' /proc/pressure/memory 2>/dev/null)
+  load=$(LC_ALL=C awk -v n="$(nproc 2>/dev/null)" 'n > 0 { print $1 / n }' /proc/loadavg 2>/dev/null)
+  jq -c --arg g "$LVM" --arg ip "$LVM_IP" --arg free "$free" --arg psi "$psi" --arg load "$load" '
+    def n: if . == "" then null else tonumber end;
+    ((first(.hosts[] | select(.local == true)) // .hosts[0]).sessions // []) as $s
+    | {host: "laptop", guest: $g, ip: $ip, local: false, ok: true, free_mib: ($free | n), psi_some60: ($psi | n),
+       load_per_cpu: ($load | n), sessions: $s}' <<<"$out"
+}
+
 # --- the attach ----------------------------------------------------------
 
 # What a guest runs to be attached to its tmux, on its home session `agents`: a line saying so when there is none. The
@@ -131,12 +200,23 @@ guests() {
 # attached, so Enter on an agent goes to its window; on pane $1 instead when one is named, in whichever session it is
 # (the dashboard's pick, or claudes' start, whose attach is started for it: the dashboard would undo the pick). With a
 # key $2 (client_key), the client tags itself: server option @fleet-client-<key> is its name and pid, the client the
-# dashboard's pick switches to the agent (land).
+# dashboard's pick switches to the agent (land). $3 is for the laptop's guest, which has no boot unit: with 0 or 1, a
+# server whose home session is gone gets it back, and with 1 (a person's Enter) one with no server first gets the
+# sessions its last one ran, as agentvm's vmagents does; unasked, it would start agents by itself.
 # Not `bash -l`: NixOS's /etc/profile resets PATH; workmux is in ~/.local/bin, off a non-login ssh's PATH.
 attach_script() {
   printf 'p=%q\n' "${1:-}"
   printf 'k=%q\n' "${2:-}"
+  printf 'r=%q\n' "${3:-}"
   cat <<'EOF'
+if [ -n "$r" ] && ! tmux has-session -t =agents 2>/dev/null; then
+  b=${AGENT_METHODOLOGY_REPO:-}/shared/tools/boot-resume.sh
+  if [ "$r" = 1 ] && [ -x "$b" ]; then env -u TMUX -u TMUX_PANE "$b" --no-server || :; fi
+  if ! tmux has-session -t =agents 2>/dev/null; then
+    if tmux list-sessions -F '#S' 2>/dev/null | grep -q '^agents-.'; then tmux new-session -d -s agents
+    else echo "no agents in the laptop's microVM yet: C-n on the dashboard starts one; Enter here brings back those its last tmux ran, if any"; exit 1; fi
+  fi
+fi
 # no agents session yet: said plainly, not tmux's "no server running" or "can't find session". fleet starts none:
 # agent-methodology's launcher starts the server, with a clean environment for its panes
 if ! tmux has-session -t =agents 2>/dev/null; then
@@ -165,10 +245,25 @@ EOF
 # (--local: the host reaches the other hosts' guests through its own, decision 1 of S2b). mux: discovery's shared
 # connection; tty: a terminal, for an attach, never shared (a master's end must not take it with it).
 gssh() {
-  local mode=$1 ip=$2 via=$3 cmd=$4 o=() inner
+  local mode=$1 ip=$2 via=$3 cmd=$4 o=() inner t=() rc
   case $mode in
     mux) o=("${MUX_OPTS[@]}"); mux_dir ;;
     tty) o=(-t) ;;
+  esac
+  case $ip in
+    localhost:*)
+      # the laptop's own microVM: smolvm's key, no host key kept (a recreated machine has another), as agentvm's
+      # vscode-connect; a login shell, whose profile has the guest's PATH and AGENT_METHODOLOGY_REPO, replaced
+      # by a plain one: a login shell's `exit` runs bash_logout, whose output would end up in the answer. A guest that
+      # hangs holds an ask for 10 s at most
+      [ "$mode" != mux ] || t=(timeout 10)
+      # shellcheck disable=SC2029 # as below
+      "${t[@]}" ssh "${o[@]}" "${SSH_OPTS[@]}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+        -o IdentitiesOnly=yes -i "${AGENTVM_SMOLVM_KEY:-$HOME/.smolvm/keys/id_ed25519}" -p "${ip#*:}" \
+        "$GUEST_USER@localhost" "bash -lc $(printf %q "exec bash -c $(printf %q "$cmd")")"
+      rc=$?
+      [ "$rc" != 124 ] || rc=255   # timeout's: not answering, as ssh says it
+      return "$rc" ;;
   esac
   if [ -n "$via" ] && [ "$via" != - ] && [ "$via" != "$ip" ]; then
     inner=(ssh); [ "$mode" != tty ] || inner+=(-t)
@@ -211,9 +306,27 @@ ask_guest() {
   return 1
 }
 
-# hosts_json: every host's status and agents, as ask_guest leaves it in ANSWER; a guest that is one host alone (no
-# status file) gets its host, guest and IP filled in
+# hosts_json: every host's status and agents in ANSWER: the pool's (pool_json), then the laptop's own microVM, asked at
+# the same time, so an answer takes as long as the slower of the two. No pool guest answering, the laptop's stands alone,
+# with `pool` false; 1 when there is neither
 hosts_json() {
+  local rc=0 f='' pid=''
+  if [ "$LOCAL" != 1 ] && f=$(mktemp "${TMPDIR:-/tmp}/fleet-laptop.XXXXXX"); then laptop_entry > "$f" & pid=$!; fi
+  pool_json || rc=1
+  [ -n "$pid" ] || return "$rc"
+  wait "$pid"
+  if [ -s "$f" ]; then
+    [ "$rc" = 0 ] || ANSWER='{"me": null, "pool": false, "hosts": []}'
+    ANSWER=$(jq -c --slurpfile l "$f" '.hosts = [.hosts[] | select(.host != "laptop")] + $l' <<<"$ANSWER")
+    rc=0
+  fi
+  rm -f -- "$f"
+  return "$rc"
+}
+
+# pool_json: the hosts' part, as ask_guest leaves it in ANSWER; a guest that is one host alone (no status file) gets its
+# host, guest and IP filled in
+pool_json() {
   ask_guest '.hosts | type == "array"' "$HOSTS_CMD" || return 1
   if [ "$(jq -r '.me // empty' <<<"$ANSWER")" = "" ]; then
     ANSWER=$(jq -c --arg h "$ASKER_HOST" --arg g "$ASKER_GUEST" --arg ip "$ASKER" \
@@ -327,16 +440,18 @@ dash_write() {
       def pad($n): tostring | if ($n - length) > 0 then . + (" " * ($n - length)) else . end;
       def gib: if . == null then "?" else ((. / 1024 * 10 | round) / 10 | tostring) + " GiB" end;
       def num: if . == null then "?" else ((. * 100 | round) / 100 | tostring) end;
-      [.hosts[] | {host: (.host // "?"), down: (.ok == false), error: (.error // "?"),
+      [.hosts[] | {host: (.host // "?"), down: (.ok == false), off, error: (.error // "?"),
          state: (if .out then .out elif .veto then "vetoed: " + .veto else "ok" end), free: (.free_mib | gib),
          psi: ((.psi_some60 | num) + " %"), load: (.load_per_cpu | num), n: (.sessions // [] | length | tostring)}] as $r
       | def width($k; $title): [$title, ($r[] | select($k == "host" or (.down | not)) | .[$k])] | map(length) | max + 3;
       width("host"; "HOST") as $hw | width("state"; "STATE") as $stw | width("free"; "FREE") as $fw
       | width("psi"; "PSI") as $pw | width("load"; "LOAD/CPU") as $lw
-      | "fleet   \($now)   from \($asked)",
+      | (if .pool == false then "fleet   \($now)   no guest answered methodology hosts --json (fleet doctor says why); asking again"
+          else "fleet   \($now)   from \($asked)" end),
         "\u001b[1m" + ("HOST" | pad($hw)) + ("STATE" | pad($stw)) + ("FREE" | pad($fw)) + ("PSI" | pad($pw))
           + ("LOAD/CPU" | pad($lw)) + "AGENTS\u001b[0m",
-        ($r[] | (.host | pad($hw)) + (if .down then "unreachable: " + .error
+        ($r[] | (.host | pad($hw)) + (if .off then "off: Enter in its window (C-a w) starts its microVM"
+          elif .down then "unreachable: " + .error
           else (.state | pad($stw)) + (.free | pad($fw)) + (.psi | pad($pw)) + (.load | pad($lw)) + .n end))
       ' <<<"$ANSWER" > "$h" || { rm -f -- "$l" "$h"; return 1; }
     [ "$(wc -l < "$l")" -gt 1 ] || echo "no agents" >> "$h"
@@ -358,7 +473,8 @@ cmd__header() {
 cmd__ask() {
   local sd mode=${1:-now} ok=0
   sd=$(state_dir) || return 1
-  if [ "$mode" = cached ] && [ -s "$sd/answer" ] && ANSWER=$(cat "$sd/answer") && read -r ASKER_HOST ASKER_GUEST ASKER < "$sd/asker"; then
+  if [ "$mode" = cached ] && [ -s "$sd/answer" ] && ANSWER=$(cat "$sd/answer"); then
+    [ ! -r "$sd/asker" ] || read -r ASKER_HOST ASKER_GUEST ASKER < "$sd/asker"
     ok=1
   elif hosts_json; then
     sync_windows; ok=1
@@ -458,8 +574,9 @@ cmd_up() {
   # the answer before the dashboard, which starts from it rather than asking again at once
   local sd ok=0; sd=$(state_dir) || die "no state directory under $STATE"
   rm -f -- "$sd/answer"
-  if hosts_json; then ok=1; printf '%s\n' "$ANSWER" > "$sd/answer"
-  else echo "fleet: no guest answered methodology hosts --json yet; the dashboard asks again" >&2; fi
+  if hosts_json; then ok=1; printf '%s\n' "$ANSWER" > "$sd/answer"; fi
+  [ "$ok" = 1 ] && jq -e '.pool != false' >/dev/null <<<"$ANSWER" ||
+    echo "fleet: no guest answered methodology hosts --json yet; the dashboard asks again" >&2
   tmx new-session -d -s "$s" -n dashboard -x 200 -y 50 "$(self_cmd _dashboard)" || die "could not start tmux session $s"
   tmx set -t "=$s:" @fleet-guest dashboard
   if [ "$LOCAL" = 1 ]; then tmx set -t "=$s:" @fleet-mode local; else tmx set -t "=$s:" @fleet-mode remote; fi
@@ -505,7 +622,7 @@ cmd_doctor() {
     fi
   done < <(guests)
   # the view's source, and under --local every other host's guest through this one's (S2b's decision 1)
-  if hosts_json; then
+  if pool_json; then
     ok "methodology hosts --json on $ASKER_GUEST ($ASKER): $(jq -r '[.hosts[] | "\(.host) \(if .ok == false then "unreachable" else "ok" end)"] | join(", ")' <<<"$ANSWER")"
     if [ "$LOCAL" = 1 ]; then
       while IFS=$'\t' read -r h g ip; do
@@ -520,6 +637,17 @@ cmd_doctor() {
   else
     bad "no guest answered methodology hosts --json: no agent-methodology there, or none reachable"
   fi
+  # the laptop's own microVM: none is no fault, nor is one that is off
+  if [ "$LOCAL" != 1 ]; then
+    if ! laptop_find; then ok "laptop: no window for it ($LVM_WHY)"
+    elif [ "$LVM_STATE" != running ]; then ok "laptop: $LVM is off (Enter in its window starts it)"
+    elif err=$(gssh plain "$LVM_IP" - 'command -v tmux && command -v workmux' </dev/null 2>&1 >/dev/null); then
+      ok "ssh $GUEST_USER@$LVM_IP ($LVM on the laptop): tmux, workmux"
+    else
+      bad "ssh $GUEST_USER@$LVM_IP ($LVM on the laptop): no ssh (Enter in its window starts its sshd), or no tmux or workmux there"
+      [ -z "$err" ] || echo "      $(tail -n 1 <<<"$err")"
+    fi
+  fi
   return "$fail"
 }
 
@@ -529,10 +657,39 @@ cmd_doctor() {
 # comes back here).
 cmd__attach() {
   local host=$1 ip=$2 via=${3:--} pane=${4:-}
+  case $ip in localhost:*) laptop_window "$pane" ;; esac
   while :; do
     gssh tty "$ip" "$via" "$(attach_script "$pane" "$(client_key)")"; pane=''   # the pane on the first attach only
     echo "[fleet] $host not attached; Enter or 15 s attaches again"
     read -r -t 15 _ || true
+  done
+}
+
+# The laptop's window (_attach's, for its own microVM): its guest's tmux, attached as a host's while the VM runs, on
+# [pane] the first time. Off, it says so, looks again every 15 s (started elsewhere, it attaches), and starts it only at
+# Enter; so does Enter when it runs but its ssh doesn't answer. What was typed into an attach that ended is dropped: it
+# is no answer to the question.
+laptop_window() {
+  local pane=${1:-} resume=0 rc msg said=''
+  while :; do
+    rc=0
+    if ! laptop_find; then
+      msg="[fleet] no microVM on the laptop now: $LVM_WHY; looking again every 15 s"
+    elif [ "$LVM_STATE" = running ]; then
+      gssh tty "$LVM_IP" - "$(attach_script "$pane" "$(client_key)" "$resume")"; rc=$?
+      pane='' resume=0 said=''
+      read -r -t 0.1 -d '' -n 4096 _ || true
+      # ended with the VM: said as off below, not as a link dropped
+      if [ "$rc" = 255 ] && laptop_find && [ "$LVM_STATE" != running ]; then continue; fi
+      msg="[fleet] laptop not attached; Enter or 15 s attaches again"
+    else
+      msg="[fleet] the laptop's microVM ($LVM) is off; Enter starts it"
+    fi
+    [ "$msg" = "$said" ] || echo "$msg"
+    said=$msg
+    read -r -t 15 _ || continue
+    resume=1
+    [ -z "$LVM" ] || { [ "$LVM_STATE" = running ] && [ "$rc" != 255 ]; } || laptop_boot
   done
 }
 
@@ -613,8 +770,8 @@ CLAUDES_USAGE='usage: claudes [--repo R] [--host H | --host laptop] [--attended 
 
 # claudes --host laptop: the session in this laptop's own microVM (agentvm's, whose vmssh enters it, starting it when it
 # is stopped), on the laptop's files: ~/repos (FLEET_REPOS) is /workspace there, so it starts in the folder the cwd is
-# in, or in the checkout of repo $1. The guest's own claudes does the rest, in this terminal. No pick, no fetch, and
-# not in fleet: the hosts' guests can't reach that VM.
+# in, or in the checkout of repo $1. The guest's own claudes does the rest, in this terminal, not in fleet's session
+# (its dashboard lists the agent while the VM runs). No pick, no fetch.
 claudes_laptop() {
   local repo=$1 root dir='' d; shift
   command -v vmssh >/dev/null || die "claudes: --host laptop: no vmssh on PATH (agentvm's vminit puts it there)"
@@ -711,11 +868,13 @@ usage: fleet [--local] [command]
                 host's agents (Enter lands on one: its host's window here,
                 its guest's tmux on the agent; typing filters, ctrl-r asks
                 again) and a window per host; a GUEST named, or the one guest
-                of one host: its tmux, attached from this terminal
+                of one host: its tmux, attached from this terminal.
+                The laptop's own microVM (agentvm's) is host `laptop`: off,
+                its window says so, and Enter there starts it
   claudes [--repo R] [--host H] [methodology next's flags] ["<prompt>"]
                 a session on the host the pick chooses, this terminal switched
                 to it (the laptop's `claudes` runs this); --host laptop: in
-                the laptop's own microVM, on its files, not in the fleet
+                the laptop's own microVM, on its files, in this terminal
   up            start the fleet session if needed (no attach)
   ls            list guests: host guest ip
   doctor        check each prerequisite, name the one that fails

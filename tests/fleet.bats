@@ -395,6 +395,174 @@ wait_log() {
   done
 }
 
+# --- the laptop's own microVM (Clarification 35) ------------------------------
+
+# This machine as the laptop: smolvm (tests/stub/smolvm-laptop) with the machine agentvm-repos in state $1, and agentvm's checkout in
+# ~/repos/personal, off PATH, as a login shell has it; its vmssh logs its call and starts the machine
+laptop_machine() {
+  local r=$BATS_TEST_TMPDIR/repos d
+  export FLEET_REPOS=$r
+  d=$r/personal/agentvm
+  mkdir -p "$d/lib" "$BATS_TEST_TMPDIR/smol"
+  ln -sf "$ROOT/tests/stub/smolvm-laptop" "$BATS_TEST_TMPDIR/smol/smolvm"
+  export PATH="$BATS_TEST_TMPDIR/smol:$PATH"
+  echo '_agentvm_ssh_port() { [ "$1" = agentvm-repos ] && printf 29229; }' > "$d/lib/agentvm-run.sh"
+  cat > "$d/vmssh" <<'EOF'
+#!/usr/bin/env bash
+echo "vmssh $*" >> "$FLEET_FIXTURES/vmssh.log"
+rm -f "$FLEET_FIXTURES/fail-localhost:29229"
+echo '[{"name": "agentvm-repos", "state": "running"}]' > "$FLEET_FIXTURES/smolvm.json"
+EOF
+  chmod +x "$d/vmssh"
+  machine_is "$1"
+}
+machine_is() { printf '[{"name": "other", "state": "running"}, {"name": "agentvm-repos", "state": "%s"}]\n' "$1" > "$FLEET_FIXTURES/smolvm.json"; }
+
+# Poll up to 5 s until window $1 of fleet's shows the text $2
+wait_win() {
+  for _ in $(seq 50); do t capture-pane -p -t "=fleet:$1" | grep -qF -- "$2" && return 0; sleep 0.1; done
+  t capture-pane -p -t "=fleet:$1" >&2
+  return 1
+}
+
+@test "laptop: running, its window comes last and attaches its guest's tmux over ssh on localhost, with smolvm's key, in a login shell" {
+  laptop_machine running
+  "$FLEET" up
+  [ "$(fwins)" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|nixos|nixos' 'fleet|thinkcentre|thinkcentre' 'fleet|box3|box3' 'fleet|laptop|laptop')" ]
+  wait_log "agentvm@localhost:29229 p='' k=laptop-fleet r=0 .*att attach -t =agents"
+  grep "agentvm@localhost bash -lc .*att" "$FLEET_FIXTURES/ssh.log" | grep -q -- "^ssh -t .* -o IdentitiesOnly=yes -i $HOME/.smolvm/keys/id_ed25519 -p 29229 agentvm@localhost"
+  # smolvm was only asked, and agentvm's vmssh, which starts a machine, not called
+  [ "$(sort -u "$FLEET_FIXTURES/smolvm.log")" = 'smolvm machine ls --json' ]
+  [ ! -e "$FLEET_FIXTURES/vmssh.log" ]
+}
+
+@test "laptop: running, its agents are in the list with the laptop's own memory; the preview reads one and Enter lands on it" {
+  laptop_machine running
+  "$FLEET" up
+  client
+  wait_dash 'Laptop tags'
+  wait_log "agentvm@localhost:29229 p='' k=laptop-fleet"
+  run t capture-pane -p -t =fleet:dashboard
+  [[ "$output" == *'dwm       laptop        waiting   Laptop tags'* ]]
+  grep -qE '^ *laptop +ok +[0-9.]+ GiB .* 1$' <<<"$output"
+  query 'Laptop t'
+  wait_dash 'screen of %1 on localhost:29229'
+  enter_until '[ "$(where)" != fleet:dashboard ]'
+  [ "$(where)" = 'fleet:laptop' ]
+  [ "$(cat "$FLEET_FIXTURES/selected")" = $'select localhost:29229 %1\nswitch localhost:29229 laptop-fleet %1' ]
+  [ ! -e "$FLEET_FIXTURES/vmssh.log" ]
+}
+
+@test "laptop: off, its window says so and starts nothing until Enter, then attaches; the dashboard says off" {
+  laptop_machine stopped
+  "$FLEET" up
+  wait_win laptop "[fleet] the laptop's microVM (agentvm-repos) is off; Enter starts it"
+  wait_dash 'laptop        off: Enter in its window (C-a w) starts its microVM'
+  t send-keys -t =fleet:dashboard C-r
+  sleep 1
+  [ ! -e "$FLEET_FIXTURES/vmssh.log" ]
+  [ "$(sort -u "$FLEET_FIXTURES/smolvm.log")" = 'smolvm machine ls --json' ]
+  ! grep -q localhost "$FLEET_FIXTURES/ssh.log" || false
+  t send-keys -t =fleet:laptop Enter
+  wait_log "agentvm@localhost:29229 p='' k=laptop-fleet r=1 .*att attach"
+  [ "$(cat "$FLEET_FIXTURES/vmssh.log")" = 'vmssh --name agentvm-repos -c true' ]
+  # asked again until it shows: a key typed as fzf reloads the list is dropped (query's reason)
+  for _ in 1 2 3; do t send-keys -t =fleet:dashboard C-r; wait_dash 'Laptop tags' && break; done
+  wait_dash 'Laptop tags'
+}
+
+@test "laptop: running but not answering its ssh: said, not started by itself; Enter there makes it answer" {
+  laptop_machine running
+  touch "$FLEET_FIXTURES/fail-localhost:29229"
+  "$FLEET" up
+  wait_dash 'unreachable: its microVM runs but gives no answer over ssh'
+  wait_win laptop '[fleet] laptop not attached; Enter or 15 s attaches again'
+  [ ! -e "$FLEET_FIXTURES/vmssh.log" ]
+  t send-keys -t =fleet:laptop Enter
+  wait_log "agentvm@localhost:29229 p='' k=laptop-fleet r=1 .*att attach"
+  [ "$(cat "$FLEET_FIXTURES/vmssh.log")" = 'vmssh --name agentvm-repos -c true' ]
+}
+
+@test "laptop: asked beside the hosts, so a slow smolvm adds nothing to up" {
+  laptop_machine stopped
+  touch "$FLEET_FIXTURES/slow-smolvm" "$FLEET_FIXTURES/slow-ask"
+  start=$(date +%s%N)
+  "$FLEET" up
+  [ $(( ($(date +%s%N) - start) / 1000000 )) -lt 3800 ]   # 2 s each: 4 s one after the other
+  t list-windows -t =fleet -F '#W' | grep -qx laptop
+}
+
+@test "laptop: no pool guest answers: its agents and window all the same, and the header says who didn't" {
+  laptop_machine running
+  touch "$FLEET_FIXTURES/nomethodology-192.168.122.51" "$FLEET_FIXTURES/nomethodology-192.168.123.51"
+  run "$FLEET" up
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'no guest answered methodology hosts --json yet'* ]]
+  [ "$(fwins)" = $'fleet|dashboard|\nfleet|laptop|laptop' ]
+  wait_dash 'no guest answered methodology hosts --json (fleet doctor says why)'
+  wait_dash 'Laptop tags'
+}
+
+@test "laptop: no smolvm, no agentvm, no machine of agentvm's, or --local: no window, no error" {
+  laptop_machine running
+  check_none() {
+    run "$FLEET" "$@" up
+    [ "$status" -eq 0 ]
+    [ "$output" = 'fleet: discovering guests...' ]
+    ! t list-windows -a -F '#W' | grep -qx laptop || false
+    ! grep -q localhost "$FLEET_FIXTURES/ssh.log" || false
+    t kill-server; rm -rf "$FLEET_STATE"
+  }
+  echo '[{"name": "other", "state": "running"}]' > "$FLEET_FIXTURES/smolvm.json"; check_none
+  echo '[]' > "$FLEET_FIXTURES/smolvm.json"; check_none
+  machine_is running
+  rm "$BATS_TEST_TMPDIR/smol/smolvm"; check_none
+  ln -s "$ROOT/tests/stub/smolvm-laptop" "$BATS_TEST_TMPDIR/smol/smolvm"
+  mv "$FLEET_REPOS/personal/agentvm" "$BATS_TEST_TMPDIR/away"; check_none
+  mv "$BATS_TEST_TMPDIR/away" "$FLEET_REPOS/personal/agentvm"; : > "$FLEET_FIXTURES/smolvm.log"
+  AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos check_none --local
+  [ ! -s "$FLEET_FIXTURES/smolvm.log" ]
+}
+
+@test "laptop: doctor says its state, running, off or none, and names its ssh when it fails" {
+  printf 'theo@nixos\ntheo@thinkcentre\n' > "$FLEET_HOSTS_FILE"
+  run "$FLEET" doctor
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'ok    laptop: no window for it (no smolvm on PATH)'* ]]
+  laptop_machine stopped
+  run "$FLEET" doctor
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'ok    laptop: agentvm-repos is off (Enter in its window starts it)'* ]]
+  machine_is running
+  run "$FLEET" doctor
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'ok    ssh agentvm@localhost:29229 (agentvm-repos on the laptop): tmux, workmux'* ]]
+  touch "$FLEET_FIXTURES/fail-localhost:29229"
+  run "$FLEET" doctor
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'FAIL  ssh agentvm@localhost:29229 (agentvm-repos on the laptop): no ssh'*$'\n      ssh: connect to host'* ]]
+  [ ! -e "$FLEET_FIXTURES/vmssh.log" ]
+}
+
+@test "attach script, the laptop's: a lost home session comes back; the last server's sessions only at Enter" {
+  export GUEST_TMUX=$BATS_TEST_TMPDIR/tt TMUX_TMPDIR=$BATS_TEST_TMPDIR/tt AGENT_METHODOLOGY_REPO=$BATS_TEST_TMPDIR/am
+  mkdir -p "$TMUX_TMPDIR" "$AGENT_METHODOLOGY_REPO/shared/tools"
+  printf '%s\n' '#!/bin/sh' "echo \"resume \$*\" >> '$BATS_TEST_TMPDIR/resumed'" \
+    "tmux new-session -d -s agents-dwm 'sleep 600'" > "$AGENT_METHODOLOGY_REPO/shared/tools/boot-resume.sh"
+  chmod +x "$AGENT_METHODOLOGY_REPO/shared/tools/boot-resume.sh"
+  run bash -c "'$FLEET' _attach-script '' '' 0 | bash"
+  [ "$status" -eq 1 ]
+  [[ "$output" == "no agents in the laptop's microVM yet: "* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/resumed" ]
+  run bash -c "'$FLEET' _attach-script '' '' 1 | bash"
+  [ "$(cat "$BATS_TEST_TMPDIR/resumed")" = 'resume --no-server' ]
+  tmux has-session -t =agents
+  tmux kill-session -t =agents
+  run bash -c "'$FLEET' _attach-script '' '' 0 | bash"
+  tmux has-session -t =agents
+  [ "$(wc -l < "$BATS_TEST_TMPDIR/resumed")" = 1 ]
+}
+
 # --- claudes: the pick in a guest, the start in the chosen one, the view switched ---
 
 @test "claudes: the pick on the asker, the start on the chosen guest in its clone, its window made and current" {

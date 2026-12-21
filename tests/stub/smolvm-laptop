@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Stub smolvm for tests/fleet.bats, on PATH as smolvm only in the laptop's tests (laptop_machine): lists $FLEET_FIXTURES/smolvm.json,
+# and logs every call to $FLEET_FIXTURES/smolvm.log. Anything but the list is unexpected: fleet only ever asks.
+fx=$FLEET_FIXTURES
+echo "smolvm $*" >> "$fx/smolvm.log"
+[ ! -e "$fx/slow-smolvm" ] || sleep 2
+case $* in
+  'machine ls --json') cat "$fx/smolvm.json" ;;
+  *) echo "stub smolvm: unexpected: $*" >&2; exit 1 ;;
+esac

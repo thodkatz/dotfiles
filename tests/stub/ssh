@@ -4,16 +4,19 @@
 fx=$FLEET_FIXTURES
 # one line a call: the attach's command has several
 printf 'ssh %s\n' "$(tr '\n' ' ' <<<"$*")" >> "$fx/ssh.log"
-I=""
+I="" P=""
 while [ $# -gt 0 ]; do
-  case $1 in -i) I=1; shift 2 ;; -o) shift 2 ;; -t|-T) shift ;; *) break ;; esac
+  case $1 in -i) I=1; shift 2 ;; -p) P=$2; shift 2 ;; -o) shift 2 ;; -t|-T) shift ;; *) break ;; esac
 done
-dest=${1#*@}; shift
+dest=${1#*@}${P:+:$P}; shift
 cmd="$*"
 [ ! -e "$fx/fail-$dest" ] || { echo "ssh: connect to host $dest port 22: Connection timed out" >&2; exit 255; }
 # a guest that trusts only the agentvm key, which ~/.ssh/config doesn't name: only an ssh given -i gets in
 [ ! -e "$fx/needkey-$dest" ] || [ -n "$I" ] || { echo "agentvm@$dest: Permission denied (publickey,keyboard-interactive)." >&2; exit 255; }
 case $cmd in
+  # the laptop's own microVM (localhost:<port>): the command in a login shell, answered as any guest's
+  'bash -lc '*) eval "set -- $cmd"; eval "set -- $3"   # exec bash -c <command>
+                exec "$0" "agentvm@$dest" "$4" ;;
   # a guest's own ssh to another guest (fleet --local, through its own guest): that one's answer, as it would give it
   'ssh '*) eval "set -- $cmd"; shift; echo "nested $dest -> $*" | tr '\n' ' ' >> "$fx/ssh.log"; echo >> "$fx/ssh.log"
            [ ! -e "$fx/nonested-$dest" ] || { echo "agentvm@x: Permission denied (publickey)." >&2; exit 255; }
@@ -26,8 +29,10 @@ case $cmd in
     exec sleep 600 ;;
   'cat /etc/agentvm/projects.json') [ ! -e "$fx/slow-$dest" ] || sleep 2; cat "$fx/projects-$dest.json" ;;
   *'methodology hosts --json'*)
+    [ ! -e "$fx/slow-ask" ] || [[ $dest == localhost:* ]] || sleep 2
     [ ! -e "$fx/nomethodology-$dest" ] || { echo "bash: methodology: command not found" >&2; exit 127; }
-    if [ -e "$fx/single-$dest" ]; then
+    if [[ $dest == localhost:* ]]; then cat "$fx/laptop.json"
+    elif [ -e "$fx/single-$dest" ]; then
       echo '{"me": null, "hosts": [{"ok": true, "local": true, "sessions": [{"project": "solo", "session": "agents-solo", "pane_id": "%1", "status": "working", "agent_kind": "claude", "title": "alone"}]}]}'
     else
       jq --arg ip "$dest" '(.hosts[] | select(.ip == $ip) | .host) as $me | .me = $me | .hosts |= map(.local = (.ip == $ip))' "$fx/hosts.json"
@@ -49,6 +54,7 @@ case $cmd in
     [ ! -e "$fx/panegone" ] && [ ! -e "$fx/panegone-$dest$p" ] || { echo "can't find pane: $p" >&2; exit 3; }
     echo "select $dest $p" >> "$fx/selected"
     s=$(jq -r --arg ip "$dest" --arg p "$p" '.hosts[] | select(.ip == $ip) | .sessions[]? | select(.pane_id == $p) | .session' "$fx/hosts.json" | head -n 1)
+    [[ $dest != localhost:* ]] || s=$(jq -r --arg p "$p" '.hosts[0].sessions[] | select(.pane_id == $p) | .session' "$fx/laptop.json")
     echo "${s:-agents-nixed}"
     [ -e "$fx/client-$dest-$k" ] || exit 4
     echo "switch $dest $k $p" >> "$fx/selected" ;;
@@ -56,6 +62,6 @@ case $cmd in
     p=$(sed -n 's/.*capture-pane -p -e -t \(%[0-9]*\).*/\1/p' <<<"$cmd")
     [ ! -e "$fx/panegone-$dest$p" ] || { echo "can't find pane: $p" >&2; exit 1; }
     printf 'screen of %s on %s\nits last line\n\n\n' "$p" "$dest" ;;
-  true|'command -v tmux') [ ! -e "$fx/notmux-$dest" ] ;;
+  true|'command -v tmux'|'command -v tmux && command -v workmux') [ ! -e "$fx/notmux-$dest" ] ;;
   *) echo "stub ssh: unexpected command: $cmd" >&2; exit 1 ;;
 esac

@@ -10,7 +10,7 @@ and for Claude Code's status line the guests as well, managed with GNU Stow. `RE
   with a dashboard (an fzf list that lands on any agent) and a window per host attaching that host's guest's tmux over
   ssh, the pick moving that window's client in the guest's tmux; the list from one guest's `methodology hosts
   --json`. `claudes` (`tmux/dot-local/bin/claudes`) is its `fleet claudes`: a session started where the pick says,
-  and shown. Its design, decisions D1–D20 and clarifications: `docs/fleet-design.md`.
+  and shown. Its design, decisions D1–D21 and clarifications: `docs/fleet-design.md`.
 - **`claude/dot-config/agent-methodology/statusline-render`** (bash) draws Claude Code's status line:
   claude-powerline's boxes plus the context budget.
 

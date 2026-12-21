@@ -223,6 +223,13 @@ session, `fleet`, whatever host they run on, and nothing more: its windows are t
   in that window switches to the agent's window, in whichever of the guest's sessions it is. So you move by agent,
   whatever host it runs on. The list is asked again every 15 s and at `ctrl-r`; an unreachable host's agents aren't
   listed, and an agent gone or a host down since the last ask is said when you pick it.
+- **The laptop's own microVM** is one more host, `laptop`, in the laptop's `fleet` (not in `--local`), when it has one:
+  agentvm's `agentvm-repos`, whose `/workspace` is `~/repos`. While it runs, its agents are in the list and its window,
+  the last, shows its tmux, as a host's does. **`fleet` never starts it by itself:** off, the table and the window say so,
+  and Enter in the window starts it. After a start its last sessions come back at that Enter, as with agentvm's
+  `vmagents` (never unasked). fleet reaches it over its sshd, on the port of `localhost` that agentvm forwards, with
+  smolvm's key (`~/.smolvm/keys/id_ed25519`): nothing to set up. A machine without `smolvm` and agentvm (on `PATH`, or
+  checked out in `~/repos` or a folder of it) has no such window; `fleet doctor` says why.
 - **A window per host**, named for it (`nixos`, `thinkcentre`): that host's guest's tmux, attached over ssh, opening
   on its home session `agents` and workmux's dashboard there (Enter on an agent goes to its window). `C-b` is the
   guest's tmux: `C-b s` its projects' sessions, `C-b w` the tree of them and their agents, `C-b H` home.
@@ -250,9 +257,8 @@ the guest's tmux nests in fleet's: `C-a` is fleet's, `C-b` the guest's.
 - **`claudes --host laptop`** starts the session in the laptop's own microVM instead (agentvm's `agentvm-repos`, entered
   with its `vmssh`, which starts it when it is stopped), on the laptop's own files, uncommitted changes included: in the
   folder you are in, anywhere under `~/repos` (the VM's `/workspace`), or with `--repo <repo>` in `~/repos/<repo>` or
-  `~/repos/<folder>/<repo>`. The other flags and the prompt go through. This terminal shows the VM's tmux (`C-b`), and
-  agentvm's `vmagents` attaches it again later: `fleet` doesn't list these sessions, since the hosts can't reach that
-  VM. It needs agentvm's wrappers on `PATH` (its `vminit`). Plain `claude` runs with no VM.
+  `~/repos/<folder>/<repo>`. The other flags and the prompt go through. This terminal shows the VM's tmux (`C-b`);
+  later, `fleet`'s dashboard lists the session and its `laptop` window shows it, as agentvm's `vmagents` does. It needs agentvm's wrappers on `PATH` (its `vminit`). Plain `claude` runs with no VM.
 
 The hosts are in `~/.config/fleet/hosts` (one ssh destination per line, from this package).
 
@@ -304,7 +310,7 @@ CONF
 Then `fleet doctor`, which names the first thing missing: `tmux`, `jq`, `ssh` and fzf (0.74 or newer, for the
 dashboard's `every` event) here, each host's ssh, the tailnet
 route to each guest, each guest's ssh with tmux there (a guest ssh that fails shows ssh's own reason), and which guest
-answers `methodology hosts --json`, with every host's state; under `--local`, each other host's guest through this
+answers `methodology hosts --json`, with every host's state; the laptop's own microVM (running and reached, off, or why it has no window); under `--local`, each other host's guest through this
 host's. Guest ssh always adds `StrictHostKeyChecking=accept-new`; `AGENTVM_KEY=<file>` makes it add `-i <file>`
 too. On a host, `fleet --local` uses that host's `~/.agentvm/keys/id_ed25519` by itself: nothing to set up there.
 
@@ -314,7 +320,8 @@ too. On a host, `fleet --local` uses that host's `~/.agentvm/keys/id_ed25519` by
 | the dashboard | `fleet`'s first window: every host's agents. Arrows or typing pick one, `Enter` goes to it (its host's window, the guest's tmux there on that agent), `ctrl-r` asks the hosts now (else every 15 s), `Esc` clears the filter |
 | `fleet attach <guest>` | that guest, attached from this terminal |
 | `claudes [--repo R] [--host H] …` | a session where the pick says, this terminal switched to it |
-| `claudes --host laptop …` | a session in the laptop's own microVM, on the laptop's files; `vmagents` comes back to it |
+| `claudes --host laptop …` | a session in the laptop's own microVM, on the laptop's files; `fleet`'s `laptop` window, or `vmagents`, comes back to it |
+| the `laptop` window | the laptop's own microVM's tmux; with the VM off, `Enter` starts it |
 | a host's window | `<host>`: that host's guest's tmux, attached over ssh. `C-b` is the guest's tmux there: its bar lists a project's agents (with workmux's status icons, and `UNATTENDED` on an unattended one), `C-b s` and `C-b w` pick a project or an agent, `C-b d` comes back to a line that attaches again at Enter or in 15 s (also after a dropped link or a host down). A window you closed comes back at the dashboard's next ask |
 | `C-a w` | `fleet`'s windows: the dashboard and each host |
 | `fleet ls`, `fleet doctor`, `fleet help` | guests, the checks, the rest |
