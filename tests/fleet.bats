@@ -270,6 +270,7 @@ wait_log() {
   [ "$status" -eq 0 ]
   t list-windows -t =fleet -F '#W' | grep -qx nixos
   [ "$(cat "$FLEET_STATE/fleet/asker")" = 'thinkcentre agentvm-thinkrepos 192.168.123.51' ]
+  wait_dash 'S3 clones'   # fzf up: a key before that is lost
   : > "$FLEET_FIXTURES/ssh.log"
   t send-keys -t =fleet:dashboard C-r
   wait_log 'methodology hosts --json'
@@ -483,13 +484,28 @@ wait_win() {
   [ "$(cat "$FLEET_FIXTURES/vmssh.log")" = 'vmssh --name agentvm-repos -c true' ]
 }
 
-@test "laptop: asked beside the hosts, so a slow smolvm adds nothing to up" {
+@test "laptop: asked beside the hosts, so it adds nothing to up unless it is the slower" {
   laptop_machine stopped
-  touch "$FLEET_FIXTURES/slow-smolvm" "$FLEET_FIXTURES/slow-ask"
-  start=$(date +%s%N)
+  touch "$FLEET_FIXTURES/slow-ask"
   "$FLEET" up
-  [ $(( ($(date +%s%N) - start) / 1000000 )) -lt 3800 ]   # 2 s each: 4 s one after the other
+  # smolvm asked while the hosts' answer (2 s) was still to come
+  grep -m 1 -n '' "$FLEET_FIXTURES/order.log" | grep -qx '1:smolvm'
+  grep -qx 'hosts answered' "$FLEET_FIXTURES/order.log"
   t list-windows -t =fleet -F '#W' | grep -qx laptop
+}
+
+@test "laptop: a laptop in the hosts' own answer (nixed's peer) gives way to this machine's: listed once, by localhost" {
+  laptop_machine running
+  jq '.hosts += [{"host": "laptop", "guest": "agentvm-repos", "ip": "100.64.0.1", "port": 2222, "local": false, "ok": true, "free_mib": 9000,
+    "sessions": [{"project": "dwm", "session": "agents-dwm", "pane_id": "%1", "status": "waiting", "title": "By the tailnet"}]}]' \
+    "$FLEET_FIXTURES/hosts.json" > "$FLEET_FIXTURES/h" && mv "$FLEET_FIXTURES/h" "$FLEET_FIXTURES/hosts.json"
+  "$FLEET" up
+  wait_dash 'Laptop tags'
+  ! t capture-pane -p -t =fleet:dashboard | grep -q 'By the tailnet' || false
+  [ "$(t list-windows -t =fleet -F '#W' | grep -cx laptop)" = 1 ]
+  wait_log "agentvm@localhost:29229 p='' k=laptop-fleet"
+  [ "$(cut -f 1,2 "$FLEET_STATE/fleet/places" | grep '^laptop')" = $'laptop\tlocalhost:29229' ]
+  ! grep -q '100.64.0.1' "$FLEET_FIXTURES/ssh.log" || false
 }
 
 @test "laptop: no pool guest answers: its agents and window all the same, and the header says who didn't" {
@@ -542,6 +558,146 @@ wait_win() {
   [ "$status" -eq 1 ]
   [[ "$output" == *'FAIL  ssh agentvm@localhost:29229 (agentvm-repos on the laptop): no ssh'*$'\n      ssh: connect to host'* ]]
   [ ! -e "$FLEET_FIXTURES/vmssh.log" ]
+}
+
+# --- ctrl-n on the dashboard: a new session (Clarification 36) -----------------
+
+# The laptop's checkouts and the guests' repos, fleet up and a client on its dashboard
+new_setup() {
+  laptop_machine "${1:-running}"
+  git init -q "$FLEET_REPOS/personal/dwm"; git init -q "$FLEET_REPOS/dotfiles"
+  git init -q "$FLEET_REPOS/dwm nixos laptop/tool"   # a path that matches what the tests type: names alone are searched
+  git -C "$FLEET_REPOS/personal/dwm" remote add origin git@github.com:thodkatz/dwm.git
+  mkdir -p "$FLEET_REPOS/dotfiles/vendored/.git" "$FLEET_REPOS/notes"
+  printf 'nixed\ndotfiles\n' > "$FLEET_FIXTURES/repos-192.168.122.51"
+  printf 'ethaae\nnixed\n' > "$FLEET_FIXTURES/repos-192.168.123.51"
+  "$FLEET" up
+  client
+  wait_dash 'S3 clones'
+  wait_log "agentvm@192.168.122.51 p='' k=laptop-fleet"; wait_log "agentvm@192.168.123.51 p='' k=laptop-fleet"
+}
+
+# ctrl-n until the repo list shows (a key typed as fzf reloads is dropped), then $1 typed there, narrowed to one
+pick_repo() {
+  for _ in 1 2 3; do t send-keys -t =fleet:dashboard C-n; wait_dash 'repo>' 2>/dev/null && break; done
+  choose_line repo "$1"
+  t send-keys -t =fleet:dashboard Enter
+  wait_dash 'where>'
+}
+# $2 typed at the prompt $1>, until one line is left
+choose_line() {
+  wait_dash "$1>"
+  t send-keys -t =fleet:dashboard -l "$2"
+  for _ in $(seq 50); do t capture-pane -p -t =fleet:dashboard | grep -qE '^ *1/[0-9]+' && return 0; sleep 0.1; done
+  t capture-pane -p -t =fleet:dashboard >&2; return 1
+}
+wait_where() { for _ in $(seq 80); do [ "$(where)" = "$1" ] && return 0; sleep 0.1; done; where >&2; return 1; }
+
+@test "ctrl-n: the laptop's checkouts and the guests' repos, each once with where it is; then auto, the hosts and the laptop" {
+  new_setup stopped
+  for _ in 1 2 3; do t send-keys -t =fleet:dashboard C-n; wait_dash 'repo>' && break; done
+  wait_dash 'ethaae'
+  run t capture-pane -p -t =fleet:dashboard
+  [ "$(grep -cE '(~|/).*repos/dotfiles$' <<<"$output")" = 1 ]
+  [ "$(grep -c dotfiles <<<"$output")" = 1 ]
+  grep -qE 'dwm .*repos/personal/dwm$' <<<"$output"
+  grep -qE 'nixed +on nixos, thinkcentre$' <<<"$output"
+  grep -qE 'ethaae +on thinkcentre$' <<<"$output"
+  ! grep -qE 'vendored|notes' <<<"$output" || false
+  choose_line repo ethaae
+  t send-keys -t =fleet:dashboard Enter
+  wait_dash 'no checkout of ethaae in'   # the last line
+  run t capture-pane -p -t =fleet:dashboard
+  grep -qE 'auto +the pick: the host with the most free memory' <<<"$output"
+  grep -qE 'nixos +4.7 GiB free' <<<"$output"
+  grep -qE 'thinkcentre +5.1 GiB free' <<<"$output"
+  grep -qE 'box3 +unreachable: no answer in 6 s' <<<"$output"
+  grep -qE 'laptop +no checkout of ethaae in ' <<<"$output"
+}
+
+@test "ctrl-n: auto is the pick's host, in the repo chosen; this terminal lands on the new agent there" {
+  new_setup
+  pick_repo dwm
+  t send-keys -t =fleet:dashboard Enter     # auto is first
+  wait_where fleet:thinkcentre
+  grep 'methodology hosts --pick' "$FLEET_FIXTURES/ssh.log" | grep -q -- '--repo dwm'
+  ! grep 'methodology hosts --pick' "$FLEET_FIXTURES/ssh.log" | grep -q -- ' --host ' || false
+  grep -q 'agentvm@192.168.123.51 .*cd /workspace/dwm && AGENT_PLACED_FROM=laptop methodology next' "$FLEET_FIXTURES/ssh.log"
+  grep -qx 'switch 192.168.123.51 laptop-fleet %7' "$FLEET_FIXTURES/selected"
+  wait_dash 'started a session in dwm (auto)'
+}
+
+@test "ctrl-n: a host named takes it: nixos, thinkcentre" {
+  new_setup
+  for h in nixos:192.168.122.51 thinkcentre:192.168.123.51; do
+    pick_repo dwm
+    choose_line where "${h%:*}"
+    t send-keys -t =fleet:dashboard Enter
+    wait_where "fleet:${h%:*}"
+    grep 'methodology hosts --pick' "$FLEET_FIXTURES/ssh.log" | grep -q -- "--repo dwm.* --host ${h%:*} --json"
+    grep -q "agentvm@${h#*:} cd /workspace/dwm && AGENT_PLACED_FROM=laptop methodology next" "$FLEET_FIXTURES/ssh.log"
+    grep -qx "switch ${h#*:} laptop-fleet %7" "$FLEET_FIXTURES/selected"
+    t switch-client -c "$(t list-clients -F '#{client_name}')" -t =fleet:dashboard
+  done
+  [ ! -e "$FLEET_FIXTURES/vmssh.log" ]
+}
+
+@test "ctrl-n: the laptop named: its microVM, in the checkout's own folder, no host asked for a pick; off, it is started first" {
+  new_setup stopped
+  pick_repo dwm
+  choose_line where laptop
+  [ ! -e "$FLEET_FIXTURES/vmssh.log" ]
+  t send-keys -t =fleet:dashboard Enter
+  wait_where fleet:laptop
+  [ "$(cat "$FLEET_FIXTURES/vmssh.log")" = 'vmssh --name agentvm-repos -c true' ]
+  grep -q 'agentvm@localhost:29229 cd /workspace/personal/dwm && AGENT_PLACED_FROM=laptop methodology next' "$FLEET_FIXTURES/ssh.log"
+  grep -qx 'select localhost:29229 %7' "$FLEET_FIXTURES/selected"
+  ! grep -q 'methodology hosts --pick' "$FLEET_FIXTURES/ssh.log" || false
+  # its window's attach, the VM off until now, is on the new agent
+  wait_log "agentvm@localhost:29229 p=%7 k=laptop-fleet"
+}
+
+@test "ctrl-n: Esc at the repo or at the host starts nothing; a start that fails is said and stays until Enter" {
+  new_setup
+  for _ in 1 2 3; do t send-keys -t =fleet:dashboard C-n; wait_dash 'repo>' && break; done
+  t send-keys -t =fleet:dashboard Escape
+  wait_dash 'agent>'
+  pick_repo dwm
+  t send-keys -t =fleet:dashboard Escape
+  wait_dash 'agent>'
+  sleep 0.5
+  ! grep -qE 'hosts --pick|AGENT_PLACED_FROM' "$FLEET_FIXTURES/ssh.log" || false
+  [ ! -e "$FLEET_FIXTURES/vmssh.log" ]
+  [ "$(where)" = fleet:dashboard ]
+  touch "$FLEET_FIXTURES/pick-error"
+  pick_repo dwm
+  t send-keys -t =fleet:dashboard Enter
+  wait_dash 'fleet: claudes: --host nope: no such host in the pool'
+  wait_dash 'Enter: back to the dashboard'
+  t send-keys -t =fleet:dashboard Enter
+  wait_dash 'no session started in dwm (auto)'
+  [ "$(where)" = fleet:dashboard ]
+}
+
+@test "ctrl-n --local: the host's own checkouts, the hosts, no laptop" {
+  laptop_machine running
+  git init -q "$FLEET_REPOS/nixed"
+  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
+  "$FLEET" --local up
+  wait_dash 'S3 clones' fleet-nixos
+  run "$FLEET" --local _repos
+  grep -qP '^nixed\tnixed ' <<<"$output"
+  run "$FLEET" --local _places nixed
+  [ "$(cut -f 1 <<<"$output")" = $'auto\nnixos\nthinkcentre\nbox3' ]
+  [[ "$output" != *laptop* ]]
+}
+
+@test "claudes: a pick that chooses the laptop is refused: only a named choice goes there" {
+  echo '{"host": "laptop", "ip": "192.168.125.51", "local": false, "me": "nixos", "why": "the most free memory", "hosts": []}' > "$FLEET_FIXTURES/pick.json"
+  run "$FLEET" claudes --repo nixed "x"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'the pick chose the laptop, which only a named choice may'* ]]
+  ! grep -q 'methodology next' "$FLEET_FIXTURES/ssh.log" || false
 }
 
 @test "attach script, the laptop's: a lost home session comes back; the last server's sessions only at Enter" {

@@ -3,7 +3,7 @@
 # and logs every call to $FLEET_FIXTURES/smolvm.log. Anything but the list is unexpected: fleet only ever asks.
 fx=$FLEET_FIXTURES
 echo "smolvm $*" >> "$fx/smolvm.log"
-[ ! -e "$fx/slow-smolvm" ] || sleep 2
+echo smolvm >> "$fx/order.log"
 case $* in
   'machine ls --json') cat "$fx/smolvm.json" ;;
   *) echo "stub smolvm: unexpected: $*" >&2; exit 1 ;;

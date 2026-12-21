@@ -223,6 +223,11 @@ session, `fleet`, whatever host they run on, and nothing more: its windows are t
   in that window switches to the agent's window, in whichever of the guest's sessions it is. So you move by agent,
   whatever host it runs on. The list is asked again every 15 s and at `ctrl-r`; an unreachable host's agents aren't
   listed, and an agent gone or a host down since the last ask is said when you pick it.
+  **`ctrl-n` starts a session** from there: pick a repo (the laptop's checkouts in `~/repos` and its folders, and those
+  only a guest has), then where: `auto` (first: the host with the most free memory, as plain `claudes`; never the
+  laptop), a host, or `laptop`, its own microVM, started first when it is off. It starts as `claudes` does it, with no
+  prompt, and this terminal lands on it; `Esc` at either list starts nothing. (`ctrl-n` is fzf's "down" elsewhere: here
+  the arrow and `ctrl-j` are.)
 - **The laptop's own microVM** is one more host, `laptop`, in the laptop's `fleet` (not in `--local`), when it has one:
   agentvm's `agentvm-repos`, whose `/workspace` is `~/repos`. While it runs, its agents are in the list and its window,
   the last, shows its tmux, as a host's does. **`fleet` never starts it by itself:** off, the table and the window say so,
@@ -317,7 +322,7 @@ too. On a host, `fleet --local` uses that host's `~/.agentvm/keys/id_ed25519` by
 | | |
 |---|---|
 | `fleet` | start the session if needed, then attach (or switch to it from inside tmux), on the dashboard; the one guest of one host attached straight |
-| the dashboard | `fleet`'s first window: every host's agents. Arrows or typing pick one, `Enter` goes to it (its host's window, the guest's tmux there on that agent), `ctrl-r` asks the hosts now (else every 15 s), `Esc` clears the filter |
+| the dashboard | `fleet`'s first window: every host's agents. Arrows or typing pick one, `Enter` goes to it (its host's window, the guest's tmux there on that agent), `ctrl-r` asks the hosts now (else every 15 s), `ctrl-n` starts a session (a repo, then where), `Esc` clears the filter |
 | `fleet attach <guest>` | that guest, attached from this terminal |
 | `claudes [--repo R] [--host H] …` | a session where the pick says, this terminal switched to it |
 | `claudes --host laptop …` | a session in the laptop's own microVM, on the laptop's files; `fleet`'s `laptop` window, or `vmagents`, comes back to it |

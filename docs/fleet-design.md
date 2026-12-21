@@ -55,6 +55,7 @@ generates a `plugins.tmux` that loads the plugins from `pkgs.tmuxPlugins`.
 | 19 | One guest with no other host behind it is attached straight, as before (Clarification 29) | *Layout* | bats: `"attach: the one guest of one host is attached from this terminal …"`, `"attach: one guest here but a pool of hosts behind it gets the session, which spans them"` |
 | 20 | The dashboard is an fzf list, one line per agent of every reachable host (project, host, status in colour, task) in columns as wide as their widest cell under a line of titles, beneath a table of each host's state; no `·` separators. Typing filters, a preview shows the agent's last lines (`tmux capture-pane` on its guest), and Enter lands on it: this client on the host's window, and that window's own client in the guest's tmux (tagged by its attach) switched to the agent's window by its `pane_id`, the window made or its attach started again on the pane when that client isn't there. An agent gone or a host down since the last ask is said when picked, and the hosts asked again. Under `--local`, through the host's own guest (D17) (the user's calls, Clarifications 32 and 33) | *Dashboard* | bats: the `"dashboard: …"` tests, `"dashboard --local: …"`; live: from the laptop, an agent on each host picked and landed on |
 | 21 | The laptop's own microVM is host `laptop`: a window after the hosts', its agents in the list and landed on like any host's, in the laptop's fleet alone (none under `--local`, none and no error without agentvm, smolvm or a machine). fleet asks smolvm whether it runs and starts it only at Enter in its window; it is asked beside the hosts, so off or slow it holds up neither `up` nor the dashboard (Clarification 35) | *The laptop's microVM* | bats: the `"laptop: …"` tests, `"attach script, the laptop's: …"`; live: `fleet doctor`, then `fleet` on the laptop, the VM off and on |
+| 22 | `ctrl-n` on the dashboard starts a session: a repo from a list, then `auto`, a host, or `laptop`; the start as `claudes`', and this terminal lands on it. `auto` is the pick and never the laptop, which can be off; Esc at either list starts nothing (Clarification 36) | *Dashboard* | bats: the `"ctrl-n: …"` tests, `"claudes: a pick that chooses the laptop is refused: …"`; live: from the laptop, `auto` and `laptop` |
 
 ## Early output
 
@@ -180,9 +181,16 @@ session's state directory (`list`, `header`, `msg`), from the last answer of `me
   on it (`attach_script`'s `p`), since the attach otherwise opens on the guest's own dashboard, undoing the pick. A
   failure is said in the header, by ssh's exit: 255, the host (or the guest between) doesn't answer; else the agent is
   gone since the last ask. Then the hosts are asked again.
+- **`ctrl-n`,** `fleet _new` (fzf's `execute`, in the dashboard's pane): a list of repos (`_repos`: this machine's main
+  checkouts in `~/repos` and its folders at once, then those only a reachable host's guest has, as they answer), then of
+  places (`_places`: `auto`, then each host of the last answer with its state, from the state directory's `places`).
+  `auto` runs `fleet claudes --repo R`, a host adds `--host H`, `laptop` is `fleet _claudes-laptop R`: its microVM
+  started when it is off (the person named it), then `methodology next` in the checkout's folder under `/workspace`,
+  over ssh, as on a host. All of them end in `start_in`, which lands on the pane the start names. A failed start stays on
+  the screen until Enter.
 - `Esc` clears the filter; `C-c` ends fzf, which starts again on the list as it is.
 
-The dashboard is these functions alone (`dash_write`, `_header`, `_ask`, `_show`, `_preview`, `_jump`,
+The dashboard is these functions alone (`dash_write`, `dash_places`, `_new`, `_header`, `_ask`, `_show`, `_preview`, `_jump`,
 `_dashboard`), so another one (workmux's, Clarification 32) can replace them without touching the tree.
 
 ## The laptop's microVM
@@ -599,3 +607,11 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
    - **`vmstart` is not enough to start it:** it leaves out the guest's DNS and login links, which `vmssh` sets.
 
    Rewritten in the decisions above, *The laptop's microVM*, `README.md` and `fleet help`.
+36. **`ctrl-n`: a new session from the dashboard** (decisions 16, 20, 22) — `folded`. The user, 2026-12-21 (the same
+   session): the dashboard is home and where sessions start; the laptop's window isn't the launch point, and `claudes`
+   typed in a guest stays in that guest. `auto` never chooses the laptop, since it can be off: the pick is among the
+   hosts' pool, and `claudes` refuses a pick that names `laptop` all the same, should it join the pool. `claudes --host
+   laptop` keeps its own terminal (Clarification 34); the key shows the session in the `laptop` window instead, being in
+   fleet already. `ctrl-n` was fzf's `down-match`, which the down arrow and `ctrl-j` do as well.
+
+   Rewritten in the decisions above, *Dashboard*, `README.md` and `fleet help`.

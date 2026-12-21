@@ -459,12 +459,26 @@ dash_write() {
   if ! { mv -f "$l" "$sd/list" && mv -f "$h" "$sd/header"; }; then rm -f -- "$l" "$h"; return 1; fi
 }
 
+# dash_places: `places`, for ctrl-n's second list: each host of ANSWER, its ip, the guest to go through, 1 when it can be
+# asked now, and its state
+dash_places() {
+  local sd; sd=$(state_dir) || return 1
+  if ! jq -r --arg loc "$LOCAL" --arg asker "$ASKER" '
+    .hosts[] | select(.host != null and .ip != null)
+    | [.host, .ip, (if $loc == "1" and .local != true then $asker else "-" end), (if .ok == false then 0 else 1 end),
+       (if .off then "off: its microVM is started first" elif .ok == false then "unreachable: \(.error // "?")"
+        else (if .free_mib == null then "" else "\((.free_mib / 1024 * 10 | round) / 10) GiB free" end)
+          + (if .out then ", " + .out elif .veto then ", vetoed: " + .veto else "" end) end | gsub("[\t\n]"; " "))]
+    | join("\t")' <<<"$ANSWER" > "$sd/places.$$"; then rm -f -- "$sd/places.$$"; return 1; fi
+  mv -f "$sd/places.$$" "$sd/places"
+}
+
 # fzf's header: each host's state, what the last pick did, the keys
 cmd__header() {
   local sd; sd=$(state_dir) || return 1
   cat "$sd/header" 2>/dev/null
   [ ! -s "$sd/msg" ] || cat "$sd/msg"
-  echo "Enter: go to the agent    type: filter    Esc: clear it    ctrl-r: ask again    C-a w: the windows"
+  echo "Enter: go to the agent    type: filter    Esc: clear it    ctrl-r: ask again    ctrl-n: a new session    C-a w: the windows"
 }
 
 # fleet _ask <cached|now|tick>: ask the hosts again (cached: up's answer, once, when there is one), sync the windows to
@@ -482,6 +496,7 @@ cmd__ask() {
   rm -f -- "$sd/answer"
   [ "$mode" != tick ] || rm -f -- "$sd/msg"
   dash_write "$ok"
+  [ "$ok" != 1 ] || dash_places
   printf 'reload-sync(%s)+transform-header(%s)\n' "$(self_cmd _show)" "$(self_cmd _header)"
 }
 
@@ -524,6 +539,81 @@ cmd__jump() {
   if [ "${gs:-agents}" = agents ]; then gs='(home)'; else gs=${gs#agents-}; fi
   echo "went to $gs on $host (pane $pane)" > "$sd/msg"
   printf 'transform-header(%s)\n' "$(self_cmd _header)"
+}
+
+# This machine's main checkout of repo $1: ~/repos/<repo>, else ~/repos/<folder>/<repo>; nothing when there is none
+checkout_of() {
+  local d root
+  root=$(repos_root)
+  for d in "$root/$1" "$root"/*/"$1"; do [ ! -e "$d/.git" ] || { printf '%s\n' "$d"; return 0; }; done
+}
+
+# The repos a session can start in, `<name>	<name, padded>	<where it is>` a line: this machine's checkouts (~/repos, and its
+# folders that are no repo themselves) at once, then those only the hosts' guests have, as they answer; a name once
+cmd__repos() {
+  local sd d root h ip via up _ seen=""
+  sd=$(state_dir) || return 1
+  root=$(repos_root)
+  {
+    for d in "$root"/*/; do
+      d=${d%/}; [ ! -d "$d/.git" ] || printf '%s\t%s\n' "${d##*/}" "${d/#"$HOME"/\~}"
+    done
+    for d in "$root"/*/*/; do
+      d=${d%/}; [ ! -d "$d/.git" ] || [ -e "${d%/*}/.git" ] || printf '%s\t%s\n' "${d##*/}" "${d/#"$HOME"/\~}"
+    done
+    {
+      while IFS=$'\t' read -r h ip via up _; do
+        case $up$ip in 0*|1localhost:*) continue ;; esac
+        # shellcheck disable=SC2016 # run there, by the guest's shell
+        gssh mux "$ip" "$via" 'for d in /workspace/*/; do d=${d%/}; [ ! -d "$d/.git" ] || echo "${d##*/}"; done' </dev/null 2>/dev/null |
+          while read -r d; do printf '%s\t%s\n' "$d" "$h"; done &
+      done < <(cat "$sd/places" 2>/dev/null)
+      wait
+    } | sort | awk -F'\t' '{ on[$1] = on[$1] (on[$1] == "" ? "on " : ", ") $2 } END { for (r in on) print r "\t" on[r] }' | sort
+  } | while IFS=$'\t' read -r d h; do
+    case $seen in *"/$d/"*) continue ;; esac
+    seen="$seen/$d/"; printf '%s\t%-28s\t%s\n' "$d" "$d" "$h"
+  done
+}
+
+# Where a session in repo $1 can start, a line each as cmd__repos': auto first, the pick, which chooses among the hosts
+# alone; then each host of the last answer, the laptop's own microVM last
+cmd__places() {
+  local sd h ip note _
+  sd=$(state_dir) || return 1
+  printf 'auto\t%-14s\tthe pick: the host with the most free memory\n' auto
+  while IFS=$'\t' read -r h ip _ _ note; do
+    case $ip in localhost:*) [ -n "$(checkout_of "$1")" ] || note="no checkout of $1 in $(repos_root): it can't start there" ;; esac
+    printf '%s\t%-14s\t%s\n' "$h" "$h" "$note"
+  done < <(cat "$sd/places" 2>/dev/null)
+}
+
+# fleet _new, the dashboard's ctrl-n, in its pane: a repo, then where, each an fzf list (Esc leaves, nothing started),
+# then the start as claudes does it, its words shown, and this terminal on the new agent. One that fails stays on the
+# screen until Enter.
+cmd__new() {
+  local sd repo where run
+  sd=$(state_dir) || return 1
+  # choose <prompt> <header>: the first field of the line picked. The list comes by a substitution, not a pipe, so Esc
+  # doesn't wait for a guest still answering. Typing matches the name alone (--nth counts the fields shown): a path or a
+  # note would match by its scattered letters
+  choose() { fzf --layout=reverse --no-multi --delimiter='\t' --with-nth=2.. --nth=1 --tabstop=2 --prompt "$1> " --header "$2" --header-first | cut -f 1; }
+  repo=$(choose repo 'A new session: in which repo?    Enter: this one    type: filter    Esc: back, nothing started' < <(cmd__repos))
+  [ -n "$repo" ] || return 0
+  where=$(choose where "A new session in $repo: where?    Enter: there    Esc: back, nothing started" < <(cmd__places "$repo"))
+  [ -n "$where" ] || return 0
+  if [ "$where" = auto ]; then run=$(self_cmd claudes --repo "$repo")
+  elif [ "$where" = laptop ] && [ "$LOCAL" != 1 ]; then run=$(self_cmd _claudes-laptop "$repo")
+  else run=$(self_cmd claudes --repo "$repo" --host "$where"); fi
+  clear 2>/dev/null || true
+  echo "a new session in $repo, $where:"
+  if bash -c "$run"; then
+    echo "started a session in $repo ($where)" > "$sd/msg"
+  else
+    echo "no session started in $repo ($where)" > "$sd/msg"
+    echo "Enter: back to the dashboard"
+    read -r _ < /dev/tty || true
+  fi
 }
 
 # The IP of guest $2 of host $1 (`-`: the host's first), now; nothing when it isn't known.
@@ -695,7 +785,7 @@ laptop_window() {
 
 # Pane command of the dashboard window: fzf over the list (the dashboard functions above), asked again every REFRESH s
 # and at ctrl-r, in the background so the cursor and the typing never wait on it; its first list is the answer `up`
-# just had and synced. Esc clears the filter; fzf ended (C-c) starts again, on the list as it is.
+# just had and synced. ctrl-n (fzf's down by default, which the arrow and ctrl-j still are) starts a session; Esc clears the filter; fzf ended (C-c) starts again, on the list as it is.
 cmd__dashboard() {
   local sd
   sd=$(state_dir) || die "no state directory under $STATE"
@@ -709,6 +799,7 @@ cmd__dashboard() {
       --preview "$(self_cmd _preview) {1} {2} {3} {5}" --preview-window 'down,55%,border-top' \
       --bind "every($REFRESH):bg-transform:$(self_cmd _ask tick)" \
       --bind "ctrl-r:bg-transform:$(self_cmd _ask now)" \
+      --bind "ctrl-n:execute($(self_cmd _new))+transform-header($(self_cmd _header))+bg-transform($(self_cmd _ask now))" \
       --bind 'esc:clear-query' \
       --bind "enter:transform:$(self_cmd _jump) {1} {2} {3} {5}" < "$sd/list"
     sleep 0.2
@@ -754,7 +845,7 @@ show_window() {
 # Nothing for a local path, which a guest can't clone, nor for a URL with a password or token in it, which stays here
 repo_origin() {
   local d c u root
-  root=$(realpath -m "${FLEET_REPOS:-$HOME/repos}")
+  root=$(repos_root)
   for d in . "$root/$1" "$root"/*/"$1"; do
     c=$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || continue
     [ "$(basename "$(dirname "$c")")" = "$1" ] || continue
@@ -773,17 +864,53 @@ CLAUDES_USAGE='usage: claudes [--repo R] [--host H | --host laptop] [--attended 
 # in, or in the checkout of repo $1. The guest's own claudes does the rest, in this terminal, not in fleet's session
 # (its dashboard lists the agent while the VM runs). No pick, no fetch.
 claudes_laptop() {
-  local repo=$1 root dir='' d; shift
+  local repo=$1 root dir; shift
   command -v vmssh >/dev/null || die "claudes: --host laptop: no vmssh on PATH (agentvm's vminit puts it there)"
-  root=$(realpath -m "${FLEET_REPOS:-$HOME/repos}")
+  root=$(repos_root)
   if [ -n "$repo" ]; then
-    for d in "$root/$repo" "$root"/*/"$repo"; do [ ! -e "$d/.git" ] || { dir=$d; break; }; done
+    dir=$(checkout_of "$repo")
     [ -n "$dir" ] || die "claudes: --host laptop: no checkout of $repo in $root or a folder of it"
   else
     dir=$(pwd -P)
     case $dir/ in "$root"/*) ;; *) die "claudes: --host laptop: $dir isn't in $root, which is all the laptop's microVM sees" ;; esac
   fi
   exec vmssh -c "cd $(printf %q "/workspace${dir#"$root"}") && exec claudes${*:+ $(printf '%q ' "$@")}"
+}
+
+# fleet _claudes-laptop <repo>, for the dashboard's ctrl-n: a session in the laptop's own microVM, in its checkout of the
+# repo, shown in fleet's `laptop` window (claudes --host laptop shows it in its own terminal). The VM is started when it
+# is off: the person named it. AGENT_PLACED_FROM as on a host: it shows nothing there and names its pane
+cmd__claudes_laptop() {
+  local repo=$1 root dir
+  laptop_find || die "claudes: no microVM on the laptop: $LVM_WHY"
+  root=$(repos_root) dir=$(checkout_of "$repo")
+  [ -n "$dir" ] || die "claudes: no checkout of $repo in $root or a folder of it, which is all the laptop's microVM sees"
+  if [ "$LVM_STATE" != running ] || ! gssh mux "$LVM_IP" - true </dev/null >/dev/null 2>&1; then
+    echo "claudes: starting the laptop's microVM ($LVM)"
+    laptop_boot || die "claudes: the laptop's microVM didn't start (above)"
+  fi
+  echo "claudes: $repo in the laptop's microVM"
+  start_in laptop "$LVM_IP" - 0 "cd $(printf %q "/workspace${dir#"$root"}") && AGENT_PLACED_FROM=$(printf %q "$(local_host)") methodology next"
+}
+
+# start_in <host> <ip> <via> <unattended: 1> <command>: the start there, its words shown but for the @@ lines, then this
+# terminal on the window of its host, the guest's tmux there on the pane it named (@@pane); shown nowhere when unattended
+start_in() {
+  local th=$1 tip=$2 via=$3 unatt=$4 cmd=$5 log rc pane out w
+  log=$(mktemp "${TMPDIR:-/tmp}/fleet-claudes.XXXXXX") || die "claudes: no temporary file"
+  gssh plain "$tip" "$via" "$cmd" </dev/null 2>&1 | tee "$log" | grep --line-buffered -v '^@@'
+  rc=${PIPESTATUS[0]}
+  pane=$(sed -n 's/^@@pane \(%[0-9]*\)$/\1/p' "$log" | head -n 1); rm -f -- "$log"
+  [ "$rc" = 0 ] || die "claudes: methodology next on $th ended with exit $rc (above)"
+  cmd_up >/dev/null || exit 1
+  if [ "$unatt" = 1 ]; then hosts_json && sync_windows; return 0; fi
+  [ -n "$pane" ] || { echo "claudes: $th named no pane to show (its agent-methodology predates @@pane, or the start was slow): the dashboard lists it" >&2; return 0; }
+  # the host's window here, its guest's tmux there on the agent
+  out=$(land "$th" "$tip" "$via" "$pane"); rc=$?
+  [ "$rc" != 5 ] || die "claudes: no window for $th"
+  [ "$rc" = 0 ] || die "claudes: its pane $pane on $th: $(gone_or_down "$rc" "$th")"
+  w=$(head -n 1 <<<"$out")
+  show_window "$w"
 }
 
 # fleet claudes (the laptop's claudes): a person's start on whichever host the pick chooses. The pick runs in a guest
@@ -796,7 +923,7 @@ claudes_laptop() {
 # pick names: nixed's any-host S3, so the start is the forge's current state). That origin: the asked guest's clone's,
 # else this machine's checkout's (repo_origin), so a repo no guest has yet can start
 cmd_claudes() {
-  local repo='' host='' unatt=0 fwd=() root cwd pick th tip why org mine ens via cmd log rc pane out w
+  local repo='' host='' unatt=0 fwd=() root cwd pick th tip why org mine ens via cmd
   while [ $# -gt 0 ]; do
     case $1 in
       --repo|--host) [ $# -ge 2 ] && [ -n "$2" ] || die "$CLAUDES_USAGE"
@@ -818,11 +945,11 @@ cmd_claudes() {
     if cwd=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
       repo=$(basename "$(dirname "$cwd")")
     else
-      root=$(realpath -m "${FLEET_REPOS:-$HOME/repos}"); cwd=$(pwd -P)
+      root=$(repos_root); cwd=$(pwd -P)
       case $cwd/ in "$root"/?*) repo=${cwd#"$root"/}; repo=${repo%%/*} ;; esac
     fi
   fi
-  [ -n "$repo" ] || die "claudes: which repo? Run it in a git checkout or in $(realpath -m "${FLEET_REPOS:-$HOME/repos}")/<repo>, or claudes --repo <repo>"
+  [ -n "$repo" ] || die "claudes: which repo? Run it in a git checkout or in $(repos_root)/<repo>, or claudes --repo <repo>"
   case $repo in */*|.*) die "claudes: no repo $repo" ;; esac
   local why0; why0=$(source_missing); [ -z "$why0" ] || die "$why0"
   # the pick, on the first guest that answers; its origin from its own clone, when it has one, else from this machine's
@@ -834,6 +961,8 @@ cmd_claudes() {
   th=$(jq -r '.host // empty' <<<"$pick"); tip=$(jq -r '.ip // empty' <<<"$pick"); why=$(jq -r '.why // empty' <<<"$pick")
   org=$(jq -r '.origin // empty' <<<"$pick")
   [ -n "$th" ] && [ -n "$tip" ] || { th=$ASKER_HOST tip=$ASKER; }
+  # the laptop can be off: only a named choice goes there, should it ever join the hosts' pool
+  [ "$th" != laptop ] || [ "$host" = laptop ] || die "claudes: the pick chose the laptop, which only a named choice may: claudes --host <host>"
   # no clone on the host chosen, and a pick that names no origin (no host fits): this machine's, or nothing to start in
   if [ -z "$org" ] && jq -e --arg h "$th" 'any(.hosts[]?; .host == $h and .clone == false)' <<<"$pick" >/dev/null; then
     [ -n "$mine" ] || die "claudes: no guest to start $repo in: $th has no clone of it, and no checkout here names an origin a guest can clone (git remote -v). Push it to a forge first, or run plain claude here"
@@ -843,20 +972,7 @@ cmd_claudes() {
   echo "claudes: $repo on $th ($tip)${why:+: $why}"
   ens=; [ -z "$org" ] || ens="methodology clones --ensure $(printf %q "$repo") $(printf %q "$org") && "
   cmd="${ens}cd /workspace/$(printf %q "$repo") && AGENT_PLACED_FROM=$(printf %q "$(local_host)") methodology next ${fwd[*]+$(printf '%q ' "${fwd[@]}")}"
-  log=$(mktemp "${TMPDIR:-/tmp}/fleet-claudes.XXXXXX") || die "claudes: no temporary file"
-  gssh plain "$tip" "$via" "$cmd" </dev/null 2>&1 | tee "$log" | grep --line-buffered -v '^@@'
-  rc=${PIPESTATUS[0]}
-  pane=$(sed -n 's/^@@pane \(%[0-9]*\)$/\1/p' "$log" | head -n 1); rm -f -- "$log"
-  [ "$rc" = 0 ] || die "claudes: methodology next on $th ended with exit $rc (above)"
-  cmd_up >/dev/null || exit 1
-  if [ "$unatt" = 1 ]; then hosts_json && sync_windows; return 0; fi
-  [ -n "$pane" ] || { echo "claudes: $th named no pane to show (its agent-methodology predates @@pane, or the start was slow): the dashboard lists it" >&2; return 0; }
-  # the host's window here, its guest's tmux there on the agent
-  out=$(land "$th" "$tip" "$via" "$pane"); rc=$?
-  [ "$rc" != 5 ] || die "claudes: no window for $th"
-  [ "$rc" = 0 ] || die "claudes: its pane $pane on $th: $(gone_or_down "$rc" "$th")"
-  w=$(head -n 1 <<<"$out")
-  show_window "$w"
+  start_in "$th" "$tip" "$via" "$unatt" "$cmd"
 }
 
 usage() {
@@ -867,8 +983,10 @@ usage: fleet [--local] [command]
                 the fleet session, started if needed: a dashboard of every
                 host's agents (Enter lands on one: its host's window here,
                 its guest's tmux on the agent; typing filters, ctrl-r asks
-                again) and a window per host; a GUEST named, or the one guest
-                of one host: its tmux, attached from this terminal.
+                again, ctrl-n starts a session: a repo, then auto, a host
+                or the laptop) and a window per host; a GUEST named, or
+                the one guest of one host: its tmux, attached from this
+                terminal.
                 The laptop's own microVM (agentvm's) is host `laptop`: off,
                 its window says so, and Enter there starts it
   claudes [--repo R] [--host H] [methodology next's flags] ["<prompt>"]
@@ -903,6 +1021,10 @@ main() {
     _header) cmd__header ;;
     _preview) cmd__preview "$@" ;;
     _jump) cmd__jump "$@" ;;
+    _new) cmd__new ;;
+    _repos) cmd__repos ;;
+    _places) cmd__places "$@" ;;
+    _claudes-laptop) cmd__claudes_laptop "$@" ;;
     claudes) cmd_claudes "$@" ;;
     ls) local why; why=$(source_missing); [ -z "$why" ] || die "$why"; guests ;;
     doctor) cmd_doctor ;;

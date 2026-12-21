@@ -29,7 +29,7 @@ case $cmd in
     exec sleep 600 ;;
   'cat /etc/agentvm/projects.json') [ ! -e "$fx/slow-$dest" ] || sleep 2; cat "$fx/projects-$dest.json" ;;
   *'methodology hosts --json'*)
-    [ ! -e "$fx/slow-ask" ] || [[ $dest == localhost:* ]] || sleep 2
+    [ ! -e "$fx/slow-ask" ] || [[ $dest == localhost:* ]] || { sleep 2; echo 'hosts answered' >> "$fx/order.log"; }
     [ ! -e "$fx/nomethodology-$dest" ] || { echo "bash: methodology: command not found" >&2; exit 127; }
     if [[ $dest == localhost:* ]]; then cat "$fx/laptop.json"
     elif [ -e "$fx/single-$dest" ]; then
@@ -39,7 +39,12 @@ case $cmd in
     fi ;;
   *'methodology hosts --pick'*)
     if [ -e "$fx/pick-error" ]; then echo '{"error": "--host nope: no such host in the pool (nixos, thinkcentre, box3)", "hosts": []}'; exit 1; fi
-    cat "$fx/pick.json" ;;
+    # a host named: that one; else the pick
+    h=$(sed -n 's/.* --host \([a-z0-9]*\) .*/\1/p' <<<"$cmd")
+    if [ -n "$h" ]; then jq -c --arg h "$h" '{host: $h, ip: (.hosts[] | select(.host == $h) | .ip), why: "asked for", hosts: []}' "$fx/hosts.json"
+    else cat "$fx/pick.json"; fi ;;
+  # the repos a guest has (the dashboard's ctrl-n)
+  'for d in /workspace/'*) cat "$fx/repos-$dest" 2>/dev/null ;;
   *'methodology next'*)
     echo "Started a session in /workspace/nixed, attended."
     [ -e "$fx/nopane" ] || [[ $cmd == *--unattended* ]] || echo "@@pane %7"
