@@ -8,12 +8,6 @@ and why it waits. The PR that fixes an item deletes its line.
 Due soon: what someone said to do next, and what waits on the user. Keep it short.
 
 <!-- - <item> — from <investigation / review / handoff>; <waits on the user: what> | <due: why soon>. -->
-- fleet's dashboard as an fzf list that lands on the agent (nixed's any-host S2c, Clarifications 32, 33), live: the
-  user liked its look (2026-12-21) and asked for one window per host, the pick moving the guest's client, and titled
-  columns (Clarification 33). On the laptop: a pull, `tmux kill-session -t fleet` and `fleet`, then pick an agent on
-  each host: the view stays on the host's window, the guest's tmux there on the agent; `fleet --local` on a host the
-  same; dwm's one fleet terminal on tag 5 after its pull and build. Handed over as a throwaway script in nixed's main
-  checkout; waits on the user.
 - Claude Code's status line after PR #14, now that agent-methodology#177 (the hook that runs the renderer) has
   merged. A session: check `claude/dot-config/agent-methodology/statusline-render` against the hook as merged
   (`AGENT_STATUSLINE_RENDER`, the path `~/.config/agent-methodology/statusline-render`, `AGENT_SL_PLAIN`, `AGENT_SL_CTX`,
