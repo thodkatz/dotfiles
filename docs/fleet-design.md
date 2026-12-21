@@ -195,9 +195,9 @@ The dashboard is these functions alone (`dash_write`, `dash_places`, `_new`, `_h
 
 ## The laptop's microVM
 
-agentvm's SmolVM guest on the laptop, `/workspace` its `~/repos`, as host `laptop` (D21). The hosts can't reach it and
-it is in no pool, so the laptop's fleet asks it itself and adds it to the hosts' answer (`hosts_json`: `pool_json`, then
-`laptop_entry`'s, run at the same time).
+agentvm's SmolVM guest on the laptop, `/workspace` its `~/repos`, as host `laptop` (D21). It is in no
+pool, and the laptop's fleet asks it itself and adds it to the hosts' answer (`hosts_json`: `pool_json`, then
+`laptop_entry`'s, run at the same time), in place of the one the hosts may name there (below).
 
 - **Found, not started** (`laptop_find`): `smolvm machine ls --json` names the machine and its state; the machine is
   `agentvm-<basename of ~/repos>`, else the only `agentvm-*`. agentvm's own wrappers aren't asked: `vmssh`, `vmagents`
@@ -213,6 +213,10 @@ it is in no pool, so the laptop's fleet asks it itself and adds it to the hosts'
   guest needs after a boot (DNS, the agents' logins, sshd). Enter also does that when the VM runs and its ssh is silent.
 - **After a boot** its guest has no tmux server, having no boot unit: the attach script brings the last one's sessions
   back (`boot-resume.sh --no-server`, as `vmagents`) when that attach came of an Enter, not on the window's own retry.
+- **From a host** (`fleet --local`) it is a peer of the hosts' (Clarification 37): the hosts' answer names it, with
+  `peer` and a `port`, and `pool_json` makes its address `<ip>:<port>`. `gssh` then goes through this host's guest with
+  that port and a login shell. Off is said as the answer says it ("off or asleep"), no fault to `doctor`; its window
+  attaches again when it is back, and starts nothing.
 - With no pool guest answering, its part stands alone and the header says no guest answered (`pool: false`).
 
 ## claudes
@@ -225,11 +229,11 @@ the cwd is in.
    --json`. With no clone there, the origin is this machine's checkout's (the cwd's, else the one under `FLEET_REPOS`;
    never a local path or a URL with a password or token), so a repo no guest has can start (2026-12-21: `claudes` in the laptop's
    dwm found no host). An error ends it, said; no host chosen (one host) is the guest asked.
-2. The start, in the chosen guest: `cd /workspace/R && AGENT_PLACED_FROM=<this machine> methodology next <the rest>`,
+2. The start, in the chosen guest: `cd <its checkout> && AGENT_PLACED_FROM=<this machine> methodology next <the rest>`,
    its output shown but for the `@@` lines. When the pick names an origin (`.origin`), or the host chosen has no clone (this
    machine's origin then; with none, it ends here, said), it
-   is preceded by `methodology clones --ensure R <origin>`: the chosen guest clones R when it has none, and fetches it,
-   so the start is the forge's current state (nixed's any-host S3, agent-methodology#299). A placed start shows nothing there (agent-methodology's `show`); an
+   takes the folder `methodology clones --checkout R <origin>` prints: the chosen guest's checkout, `/workspace/R` or, as
+   the laptop keeps its own, one a folder down, cloned when it has none, and fetched; else it is `/workspace/R`. So the start is the forge's current state (nixed's any-host S3, agent-methodology#299). A placed start shows nothing there (agent-methodology's `show`); an
    attended one prints `@@pane <id>` once its pane is known (agent-methodology#298).
 3. With a pane: `tmux select-window -t <pane>` on the guest (its session's current window becomes the agent's), then
    the window of that guest session made if missing, and this terminal switched to it (inside tmux) or attached.
@@ -615,3 +619,9 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
    fleet already. `ctrl-n` was fzf's `down-match`, which the down arrow and `ctrl-j` do as well.
 
    Rewritten in the decisions above, *Dashboard*, `README.md` and `fleet help`.
+37. **The laptop's microVM from a host: `fleet --local` lists it** (decisions 16, 21) — `folded`. The user, 2026-12-21
+   (nixed's `docs/work/laptop-guest.md`): that microVM is linked with the hosts' guests on one tailnet port, seen while the
+   laptop is on, and started on only by name. This undoes "never under `--local`" and Clarification 35's "the hosts still
+   can't reach that VM". A start there uses the checkout the laptop has, not a second clone, hence `clones --checkout`.
+
+   Rewritten in *The laptop's microVM*, *claudes* and `README.md`.

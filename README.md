@@ -228,7 +228,7 @@ session, `fleet`, whatever host they run on, and nothing more: its windows are t
   laptop), a host, or `laptop`, its own microVM, started first when it is off. It starts as `claudes` does it, with no
   prompt, and this terminal lands on it; `Esc` at either list starts nothing. (`ctrl-n` is fzf's "down" elsewhere: here
   the arrow and `ctrl-j` are.)
-- **The laptop's own microVM** is one more host, `laptop`, in the laptop's `fleet` (not in `--local`), when it has one:
+- **The laptop's own microVM** is one more host, `laptop`, in the laptop's `fleet`, when it has one:
   agentvm's `agentvm-repos`, whose `/workspace` is `~/repos`. While it runs, its agents are in the list and its window,
   the last, shows its tmux, as a host's does. **`fleet` never starts it by itself:** off, the table and the window say so,
   and Enter in the window starts it. After a start its last sessions come back at that Enter, as with agentvm's
@@ -249,7 +249,9 @@ the guest's tmux nests in fleet's: `C-a` is fleet's, `C-b` the guest's.
   nests in it (fleet says so).
 - **On a host**, `fleet --local` builds the same session as `fleet-<host>`, from that host's guest. A host
   trusts only its own guests, so it reaches another host's guest through its own (`ssh` from there; the guests trust
-  each other): no key or route to set up.
+  each other): no key or route to set up. The laptop's microVM is listed there too, as `laptop`, once agentvm's `vmlink`
+  has linked it with the hosts' guests: "off or asleep" while the laptop is, and its window attaches again when it is
+  back. `ctrl-n` or `claudes --host laptop` there starts a session on it, in the checkout the laptop has.
 - **`claudes` on the laptop** (`tmux/dot-local/bin/claudes`, `fleet claudes`): in a checkout of a repo (anywhere: its main checkout's
   folder names it, as `~/repos/personal/<repo>`), or with `--repo <repo>`, it runs the pick in a guest, starts the session in the chosen guest's clone of the repo as that
   guest's own `claudes` would, and switches this terminal to its host's window, on the new agent.

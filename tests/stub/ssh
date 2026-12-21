@@ -14,7 +14,8 @@ cmd="$*"
 # a guest that trusts only the agentvm key, which ~/.ssh/config doesn't name: only an ssh given -i gets in
 [ ! -e "$fx/needkey-$dest" ] || [ -n "$I" ] || { echo "agentvm@$dest: Permission denied (publickey,keyboard-interactive)." >&2; exit 255; }
 case $cmd in
-  # the laptop's own microVM (localhost:<port>): the command in a login shell, answered as any guest's
+  # the laptop's microVM (localhost:<port>, or <ip>:<port> as the hosts' peer): the command in a login shell, answered as
+  # any guest's
   'bash -lc '*) eval "set -- $cmd"; eval "set -- $3"   # exec bash -c <command>
                 exec "$0" "agentvm@$dest" "$4" ;;
   # a guest's own ssh to another guest (fleet --local, through its own guest): that one's answer, as it would give it
@@ -41,7 +42,8 @@ case $cmd in
     if [ -e "$fx/pick-error" ]; then echo '{"error": "--host nope: no such host in the pool (nixos, thinkcentre, box3)", "hosts": []}'; exit 1; fi
     # a host named: that one; else the pick
     h=$(sed -n 's/.* --host \([a-z0-9]*\) .*/\1/p' <<<"$cmd")
-    if [ -n "$h" ]; then jq -c --arg h "$h" '{host: $h, ip: (.hosts[] | select(.host == $h) | .ip), why: "asked for", hosts: []}' "$fx/hosts.json"
+    if [ -n "$h" ] && [ -e "$fx/pick-$h.json" ]; then cat "$fx/pick-$h.json"
+    elif [ -n "$h" ]; then jq -c --arg h "$h" '{host: $h, ip: (.hosts[] | select(.host == $h) | .ip), why: "asked for", hosts: []}' "$fx/hosts.json"
     else cat "$fx/pick.json"; fi ;;
   # the repos a guest has (the dashboard's ctrl-n)
   'for d in /workspace/'*) cat "$fx/repos-$dest" 2>/dev/null ;;

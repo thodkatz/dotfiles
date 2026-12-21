@@ -508,6 +508,52 @@ wait_win() {
   ! grep -q '100.64.0.1' "$FLEET_FIXTURES/ssh.log" || false
 }
 
+# The hosts' answer with the laptop's microVM as nixed's peer: $1 true (on, an agent in it) or false (off)
+peer() {
+  jq --argjson ok "$1" '.hosts += [{"host": "laptop", "guest": "agentvm-repos", "ip": "100.64.0.1", "port": 2222, "peer": true, "local": false}
+    + if $ok then {"ok": true, "free_mib": 9000, "sessions": [{"project": "dwm", "session": "agents-dwm", "pane_id": "%1", "status": "waiting", "title": "By the tailnet"}]}
+      else {"ok": false, "error": "off or asleep", "out": "off or asleep"} end]' \
+    "$FLEET_FIXTURES/hosts.json" > "$FLEET_FIXTURES/h" && mv "$FLEET_FIXTURES/h" "$FLEET_FIXTURES/hosts.json"
+}
+
+@test "peer --local: the laptop's agents are listed and its window attaches through this host's guest, on its port, in a login shell" {
+  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
+  peer true
+  "$FLEET" --local up
+  wait_dash 'By the tailnet' fleet-nixos
+  [ "$(t list-windows -t =fleet-nixos -F '#W' | tail -n 1)" = laptop ]
+  wait_log "nested 192.168.122.51 -> -t .*-p 2222 agentvm@100.64.0.1 bash -lc "
+  wait_log "agentvm@100.64.0.1:2222 p='' k=nixos-fleet-nixos"
+  # Enter lands on its agent, through the same way
+  client fleet-nixos
+  query 'By the tailnet' fleet-nixos
+  enter_until '[ "$(where)" = fleet-nixos:laptop ]' fleet-nixos
+  grep -qx 'select 100.64.0.1:2222 %1' "$FLEET_FIXTURES/selected"
+}
+
+@test "peer --local: off, the dashboard and ctrl-n's list say so, and doctor finds no fault in it" {
+  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
+  peer false
+  "$FLEET" --local up
+  wait_dash 'off or asleep' fleet-nixos
+  ! t capture-pane -p -t =fleet-nixos:dashboard | grep 'off or asleep' | grep -q unreachable || false
+  grep -q $'^laptop\t100.64.0.1:2222\t192.168.122.51\t0\toff or asleep$' "$FLEET_STATE/fleet-nixos/places"
+  run "$FLEET" --local doctor
+  [[ "$output" == *'laptop off or asleep'* ]]
+  [[ "$output" != *'FAIL  ssh agentvm@100.64.0.1'* ]]
+}
+
+@test "peer --local: claudes --host laptop starts on its port, in the checkout it has" {
+  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
+  peer true
+  jq -c '{host: "laptop", ip: "100.64.0.1", why: "--host laptop", origin: "git@forge.example:thodkatz/dwm.git", hosts: [.hosts[] | select(.host == "laptop")]}' \
+    "$FLEET_FIXTURES/hosts.json" > "$FLEET_FIXTURES/pick-laptop.json"
+  run "$FLEET" --local claudes --repo dwm --host laptop --unattended "go"
+  [ "$status" -eq 0 ]
+  grep -F 'nested 192.168.122.51 -> ' "$FLEET_FIXTURES/ssh.log" | grep -F -- '-p 2222 agentvm@100.64.0.1 bash -lc ' | grep -F 'methodology' | grep -qF 'next'
+  grep -qF 'agentvm@100.64.0.1:2222 d=$(methodology clones --checkout dwm git@forge.example:thodkatz/dwm.git) && cd "$d" && AGENT_PLACED_FROM=nixos methodology next --unattended go' "$FLEET_FIXTURES/ssh.log"
+}
+
 @test "laptop: no pool guest answers: its agents and window all the same, and the header says who didn't" {
   laptop_machine running
   touch "$FLEET_FIXTURES/nomethodology-192.168.122.51" "$FLEET_FIXTURES/nomethodology-192.168.123.51"
@@ -740,7 +786,7 @@ wait_where() { for _ in $(seq 80); do [ "$(where)" = "$1" ] && return 0; sleep 0
   jq '.origin = "http://agent-broker.internal:8702/thodkatz/nixed.git"' "$FLEET_FIXTURES/pick.json" > "$FLEET_FIXTURES/p" && mv "$FLEET_FIXTURES/p" "$FLEET_FIXTURES/pick.json"
   FLEET_HOSTNAME=laptop run "$FLEET" claudes --repo nixed --unattended "go"
   [ "$status" -eq 0 ]
-  grep -q 'agentvm@192.168.123.51 methodology clones --ensure nixed http://agent-broker.internal:8702/thodkatz/nixed.git && cd /workspace/nixed && AGENT_PLACED_FROM=laptop methodology next --unattended go' "$FLEET_FIXTURES/ssh.log"
+  grep -q 'agentvm@192.168.123.51 d=$(methodology clones --checkout nixed http://agent-broker.internal:8702/thodkatz/nixed.git) && cd "$d" && AGENT_PLACED_FROM=laptop methodology next --unattended go' "$FLEET_FIXTURES/ssh.log"
 }
 
 @test "claudes: a repo no guest has: this machine's checkout names the origin; with none a guest can clone, said, nothing started" {
@@ -753,12 +799,12 @@ wait_where() { for _ in $(seq 80); do [ "$(where)" = "$1" ] && return 0; sleep 0
   run "$FLEET" claudes --unattended "go"
   [ "$status" -eq 0 ]
   grep 'methodology hosts --pick' "$FLEET_FIXTURES/ssh.log" | grep -qF "|| o=$o; methodology hosts --pick --repo dwm"
-  grep -qF "methodology clones --ensure dwm $o && cd /workspace/dwm && AGENT_PLACED_FROM=laptop methodology next --unattended go" "$FLEET_FIXTURES/ssh.log"
+  grep -qF "d=\$(methodology clones --checkout dwm $o) && cd \"\$d\" && AGENT_PLACED_FROM=laptop methodology next --unattended go" "$FLEET_FIXTURES/ssh.log"
   # from anywhere, by name
   cd "$BATS_TEST_TMPDIR"; : > "$FLEET_FIXTURES/ssh.log"
   run "$FLEET" claudes --repo dwm --unattended "go"
   [ "$status" -eq 0 ]
-  grep -qF "methodology clones --ensure dwm $o && " "$FLEET_FIXTURES/ssh.log"
+  grep -qF "methodology clones --checkout dwm $o) && " "$FLEET_FIXTURES/ssh.log"
   # a path of this machine, a URL with a password or a token, no remote: none of them reaches a guest
   for o in /srv/dwm.git https://me:secret@example.com/me/dwm.git https://secret@example.com/me/dwm.git ''; do
     git -C "$d" remote remove origin; [ -z "$o" ] || git -C "$d" remote add origin "$o"

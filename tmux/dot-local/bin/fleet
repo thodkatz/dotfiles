@@ -125,8 +125,8 @@ guests() {
 }
 
 # --- the laptop's own microVM ----------------------------------------------
-# agentvm's SmolVM guest on this machine, whose /workspace is ~/repos: host `laptop` in the view (Clarification 35), never
-# under --local. It is no pool guest (the hosts can't reach it), so fleet asks it itself, over its sshd, which agentvm
+# agentvm's SmolVM guest on this machine, whose /workspace is ~/repos: host `laptop` in the view (Clarification 35).
+# Under --local the hosts' answer has it instead, as a peer (Clarification 37). It is no pool guest, so fleet asks it itself, over its sshd, which agentvm
 # forwards to a port of localhost: its address here is `localhost:<port>`, and gssh knows it by that. It can be off:
 # only smolvm is asked whether it runs, since agentvm's own wrappers start a stopped one.
 
@@ -243,9 +243,10 @@ EOF
 
 # gssh <mux|tty|plain> <ip> <via> <command>: the command on guest <ip>, through guest <via> when it is set and another
 # (--local: the host reaches the other hosts' guests through its own, decision 1 of S2b). mux: discovery's shared
-# connection; tty: a terminal, for an attach, never shared (a master's end must not take it with it).
+# connection; tty: a terminal, for an attach, never shared (a master's end must not take it with it). <ip> with a port,
+# `<ip>:<port>`, is a peer of the hosts' (pool_json: the laptop's microVM over the tailnet), which takes a login shell.
 gssh() {
-  local mode=$1 ip=$2 via=$3 cmd=$4 o=() inner t=() rc
+  local mode=$1 ip=$2 via=$3 cmd=$4 o=() inner t=() rc p=()
   case $mode in
     mux) o=("${MUX_OPTS[@]}"); mux_dir ;;
     tty) o=(-t) ;;
@@ -260,19 +261,23 @@ gssh() {
       # shellcheck disable=SC2029 # as below
       "${t[@]}" ssh "${o[@]}" "${SSH_OPTS[@]}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
         -o IdentitiesOnly=yes -i "${AGENTVM_SMOLVM_KEY:-$HOME/.smolvm/keys/id_ed25519}" -p "${ip#*:}" \
-        "$GUEST_USER@localhost" "bash -lc $(printf %q "exec bash -c $(printf %q "$cmd")")"
+        "$GUEST_USER@localhost" "$(login_cmd "$cmd")"
       rc=$?
       [ "$rc" != 124 ] || rc=255   # timeout's: not answering, as ssh says it
       return "$rc" ;;
+    *:*) cmd=$(login_cmd "$cmd"); p=(-p "${ip#*:}"); ip=${ip%:*} ;;
   esac
   if [ -n "$via" ] && [ "$via" != - ] && [ "$via" != "$ip" ]; then
     inner=(ssh); [ "$mode" != tty ] || inner+=(-t)
-    inner+=("${INNER_SSH_OPTS[@]}" "$GUEST_USER@$ip" "$cmd")
-    cmd=$(printf '%q ' "${inner[@]}"); ip=$via
+    inner+=("${INNER_SSH_OPTS[@]}" "${p[@]}" "$GUEST_USER@$ip" "$cmd")
+    cmd=$(printf '%q ' "${inner[@]}"); ip=$via p=()
   fi
   # shellcheck disable=SC2029 # the command is built here on purpose, run there
-  ssh "${o[@]}" "${GUEST_SSH_OPTS[@]}" "$GUEST_USER@$ip" "$cmd"
+  ssh "${o[@]}" "${GUEST_SSH_OPTS[@]}" "${p[@]}" "$GUEST_USER@$ip" "$cmd"
 }
+
+# A command for a SmolVM guest: in a login shell, whose profile has its PATH, replaced by a plain one (gssh says why)
+login_cmd() { printf 'bash -lc %q' "exec bash -c $(printf %q "$1")"; }
 
 # What a guest answers for the view: `methodology hosts --json`; with no host status file (one host, or a guest
 # that is no host's pool guest) or no methodology, its own workmux's agents as the one host
@@ -325,13 +330,15 @@ hosts_json() {
 }
 
 # pool_json: the hosts' part, as ask_guest leaves it in ANSWER; a guest that is one host alone (no status file) gets its
-# host, guest and IP filled in
+# host, guest and IP filled in. A peer (agent-methodology's hosts.py: the laptop's microVM, seen by the hosts) has a port of
+# its own: its address is `<ip>:<port>` from here on, as the laptop's own is `localhost:<port>`
 pool_json() {
   ask_guest '.hosts | type == "array"' "$HOSTS_CMD" || return 1
   if [ "$(jq -r '.me // empty' <<<"$ANSWER")" = "" ]; then
     ANSWER=$(jq -c --arg h "$ASKER_HOST" --arg g "$ASKER_GUEST" --arg ip "$ASKER" \
       '.hosts[0] += {host: $h, guest: $g, ip: $ip, local: true}' <<<"$ANSWER")
   fi
+  ANSWER=$(jq -c '.hosts |= map(if .port and .ip then .ip = "\(.ip):\(.port)" else . end)' <<<"$ANSWER")
 }
 
 # The guest to go through to reach a host's guest: under --local, the own guest (the asker) for any other host's;
@@ -440,7 +447,7 @@ dash_write() {
       def pad($n): tostring | if ($n - length) > 0 then . + (" " * ($n - length)) else . end;
       def gib: if . == null then "?" else ((. / 1024 * 10 | round) / 10 | tostring) + " GiB" end;
       def num: if . == null then "?" else ((. * 100 | round) / 100 | tostring) end;
-      [.hosts[] | {host: (.host // "?"), down: (.ok == false), off, error: (.error // "?"),
+      [.hosts[] | {host: (.host // "?"), down: (.ok == false), off, peer, error: (.error // "?"),
          state: (if .out then .out elif .veto then "vetoed: " + .veto else "ok" end), free: (.free_mib | gib),
          psi: ((.psi_some60 | num) + " %"), load: (.load_per_cpu | num), n: (.sessions // [] | length | tostring)}] as $r
       | def width($k; $title): [$title, ($r[] | select($k == "host" or (.down | not)) | .[$k])] | map(length) | max + 3;
@@ -451,7 +458,7 @@ dash_write() {
         "\u001b[1m" + ("HOST" | pad($hw)) + ("STATE" | pad($stw)) + ("FREE" | pad($fw)) + ("PSI" | pad($pw))
           + ("LOAD/CPU" | pad($lw)) + "AGENTS\u001b[0m",
         ($r[] | (.host | pad($hw)) + (if .off then "off: Enter in its window (C-a w) starts its microVM"
-          elif .down then "unreachable: " + .error
+          elif .down then (if .peer then "" else "unreachable: " end) + .error
           else (.state | pad($stw)) + (.free | pad($fw)) + (.psi | pad($pw)) + (.load | pad($lw)) + .n end))
       ' <<<"$ANSWER" > "$h" || { rm -f -- "$l" "$h"; return 1; }
     [ "$(wc -l < "$l")" -gt 1 ] || echo "no agents" >> "$h"
@@ -466,7 +473,7 @@ dash_places() {
   if ! jq -r --arg loc "$LOCAL" --arg asker "$ASKER" '
     .hosts[] | select(.host != null and .ip != null)
     | [.host, .ip, (if $loc == "1" and .local != true then $asker else "-" end), (if .ok == false then 0 else 1 end),
-       (if .off then "off: its microVM is started first" elif .ok == false then "unreachable: \(.error // "?")"
+       (if .off then "off: its microVM is started first" elif .ok == false then (if .peer then "" else "unreachable: " end) + (.error // "?")
         else (if .free_mib == null then "" else "\((.free_mib / 1024 * 10 | round) / 10) GiB free" end)
           + (if .out then ", " + .out elif .veto then ", vetoed: " + .veto else "" end) end | gsub("[\t\n]"; " "))]
     | join("\t")' <<<"$ANSWER" > "$sd/places.$$"; then rm -f -- "$sd/places.$$"; return 1; fi
@@ -713,8 +720,9 @@ cmd_doctor() {
   done < <(guests)
   # the view's source, and under --local every other host's guest through this one's (S2b's decision 1)
   if pool_json; then
-    ok "methodology hosts --json on $ASKER_GUEST ($ASKER): $(jq -r '[.hosts[] | "\(.host) \(if .ok == false then "unreachable" else "ok" end)"] | join(", ")' <<<"$ANSWER")"
+    ok "methodology hosts --json on $ASKER_GUEST ($ASKER): $(jq -r '[.hosts[] | "\(.host) \(if .ok != false then "ok" elif .peer then .error else "unreachable" end)"] | join(", ")' <<<"$ANSWER")"
     if [ "$LOCAL" = 1 ]; then
+      # a peer that is off is no fault: the line above says it
       while IFS=$'\t' read -r h g ip; do
         if err=$(gssh plain "$ip" "$ASKER" 'command -v tmux' </dev/null 2>&1 >/dev/null); then
           ok "ssh $GUEST_USER@$ip ($g on $h) through $ASKER_GUEST: tmux"
@@ -722,7 +730,7 @@ cmd_doctor() {
           bad "ssh $GUEST_USER@$ip ($g on $h) through $ASKER_GUEST: no ssh, or no tmux there"
           [ -z "$err" ] || echo "      $(tail -n 1 <<<"$err")"
         fi
-      done < <(jq -r '.hosts[] | select(.local != true and .ip != null) | "\(.host)\t\(.guest // "?")\t\(.ip)"' <<<"$ANSWER")
+      done < <(jq -r '.hosts[] | select(.local != true and .ip != null and (.peer != true or .ok != false)) | "\(.host)\t\(.guest // "?")\t\(.ip)"' <<<"$ANSWER")
     fi
   else
     bad "no guest answered methodology hosts --json: no agent-methodology there, or none reachable"
@@ -919,7 +927,8 @@ start_in() {
 # window of its host, the guest's tmux there on its agent's window (its @@pane). --unattended's is started and shown nowhere, as a
 # guest's own. The repo: --repo, else the main checkout's folder of the git checkout the cwd is in, else the folder of
 # ~/repos (FLEET_REPOS) the cwd is in; the guest's main checkout of it,
-# which the chosen guest clones first when it has none, and fetches (methodology clones --ensure, from the origin the
+# which the chosen guest clones first when it has none, and fetches (methodology clones --checkout, which finds it a
+# folder down too, as the laptop keeps its own, from the origin the
 # pick names: nixed's any-host S3, so the start is the forge's current state). That origin: the asked guest's clone's,
 # else this machine's checkout's (repo_origin), so a repo no guest has yet can start
 cmd_claudes() {
@@ -958,10 +967,11 @@ cmd_claudes() {
   ask_guest 'type == "object"' "$cmd" || die "claudes: no guest answered methodology hosts --pick (fleet doctor says why)"
   pick=$ANSWER
   [ -z "$(jq -r '.error // empty' <<<"$pick")" ] || die "claudes: $(jq -r .error <<<"$pick")"
-  th=$(jq -r '.host // empty' <<<"$pick"); tip=$(jq -r '.ip // empty' <<<"$pick"); why=$(jq -r '.why // empty' <<<"$pick")
+  th=$(jq -r '.host // empty' <<<"$pick"); why=$(jq -r '.why // empty' <<<"$pick")
+  tip=$(jq -r '.host as $h | (.ip // empty) + ([.hosts[]? | select(.host == $h) | .port // empty | ":\(.)"] | first // "")' <<<"$pick")
   org=$(jq -r '.origin // empty' <<<"$pick")
   [ -n "$th" ] && [ -n "$tip" ] || { th=$ASKER_HOST tip=$ASKER; }
-  # the laptop can be off: only a named choice goes there, should it ever join the hosts' pool
+  # the laptop can be off: only a named choice goes there (the pick never returns a peer unnamed either)
   [ "$th" != laptop ] || [ "$host" = laptop ] || die "claudes: the pick chose the laptop, which only a named choice may: claudes --host <host>"
   # no clone on the host chosen, and a pick that names no origin (no host fits): this machine's, or nothing to start in
   if [ -z "$org" ] && jq -e --arg h "$th" 'any(.hosts[]?; .host == $h and .clone == false)' <<<"$pick" >/dev/null; then
@@ -970,8 +980,9 @@ cmd_claudes() {
   fi
   via=-; [ "$LOCAL" != 1 ] || [ "$tip" = "$ASKER" ] || via=$ASKER
   echo "claudes: $repo on $th ($tip)${why:+: $why}"
-  ens=; [ -z "$org" ] || ens="methodology clones --ensure $(printf %q "$repo") $(printf %q "$org") && "
-  cmd="${ens}cd /workspace/$(printf %q "$repo") && AGENT_PLACED_FROM=$(printf %q "$(local_host)") methodology next ${fwd[*]+$(printf '%q ' "${fwd[@]}")}"
+  ens="cd /workspace/$(printf %q "$repo")"
+  [ -z "$org" ] || ens="d=\$(methodology clones --checkout $(printf %q "$repo") $(printf %q "$org")) && cd \"\$d\""
+  cmd="$ens && AGENT_PLACED_FROM=$(printf %q "$(local_host)") methodology next ${fwd[*]+$(printf '%q ' "${fwd[@]}")}"
   start_in "$th" "$tip" "$via" "$unatt" "$cmd"
 }
 
