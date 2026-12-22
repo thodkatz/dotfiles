@@ -32,6 +32,9 @@ Due soon: what someone said to do next, and what waits on the user. Keep it shor
 ## Unscheduled
 
 <!-- - <item> — from <PR #n / review thread / spec Inputs for>, waits because <reason>. -->
+- fleet's temporary files (#26, 2026-12-22): a fleet that fzf SIGKILLs (the dashboard's bg-transform commands)
+  leaves its `fleet.<pid>.*` until the next fleet sweeps it, so the last one stays after the dashboard ends; and
+  `/var/tmp/fleet-btop.conf`, from fleet before #16, stays on the guest (nothing writes it now) — waits: harmless.
 - `tests/statusline.bats`' two "without claude-powerline" tests fail where claude-powerline sits in bash's own
   directory (a guest with it system-wide: `/run/current-system/sw/bin`): `NO_PL_PATH` drops that directory, and bash
   with it (exit 127). Seen in agentvm-repos, 2026-12-20, on master too — from S2c's session; waits: not S2c's.
