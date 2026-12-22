@@ -38,6 +38,28 @@ ANSWER='' ASKER='' ASKER_HOST='' ASKER_GUEST=''
 
 die() { echo "fleet: $*" >&2; exit 1; }
 
+# Temporary files go in FLEET_TMP, made on first use (scratch) and removed however that shell ends, a signal included:
+# killed with its tmux (a restart, a test's teardown) mid-call, fleet left its files in $TMPDIR by the thousand
+# (2026-12-22). Made on first use, so a command that needs none (_attach, which runs for days) holds none; a subshell
+# that makes it removes it at its own end (its EXIT trap), one that inherits it leaves it to its parent. An exec skips
+# the trap: scratch_done first. A SIGKILL skips it too (fzf ends the dashboard's bg-transform commands so): the folder is
+# named after its process, fleet.<pid>.*, and the next one removes those whose process is gone. The traps make bash
+# wait out a foreground child before a signal ends it, so a long one (attach_guest's ssh) is run after scratch_done
+FLEET_TMP=''
+scratch() {
+  [ -n "$FLEET_TMP" ] && [ -d "$FLEET_TMP" ] && return 0
+  local d p me=$BASHPID   # this shell's, read here: inside $(mktemp ...) it is the substitution's, gone at once
+  for d in "${TMPDIR:-/tmp}"/fleet.*.*; do
+    [ -d "$d" ] && [ -O "$d" ] || continue
+    p=${d##*/fleet.}; p=${p%%.*}
+    [[ $p =~ ^[0-9]+$ ]] && ! kill -0 "$p" 2>/dev/null && rm -rf -- "$d"
+  done
+  FLEET_TMP=$(mktemp -d "${TMPDIR:-/tmp}/fleet.$me.XXXXXX") || { FLEET_TMP=''; echo "fleet: no temporary directory in ${TMPDIR:-/tmp}" >&2; return 1; }
+  trap scratch_done EXIT
+  trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+}
+scratch_done() { [ -z "$FLEET_TMP" ] || rm -rf -- "$FLEET_TMP"; FLEET_TMP=''; trap - EXIT HUP INT TERM; }
+
 # tmux on the fleet's server: FLEET_TMUX_SOCKET and FLEET_TMUX_CONF are for
 # the tests, which run a private server with no config.
 tmx() {
@@ -107,7 +129,8 @@ guests() {
   f=$(hosts_file)
   [ -r "$f" ] || return 1
   mux_dir
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fleet-guests.XXXXXX") || return 1
+  scratch || return 1
+  tmp=$(mktemp -d "$FLEET_TMP/guests.XXXXXX") || return 1
   while read -r dest; do
     case $dest in ''|'#'*) continue ;; esac
     i=$((i + 1))
@@ -316,7 +339,7 @@ ask_guest() {
 # with `pool` false; 1 when there is neither
 hosts_json() {
   local rc=0 f='' pid=''
-  if [ "$LOCAL" != 1 ] && f=$(mktemp "${TMPDIR:-/tmp}/fleet-laptop.XXXXXX"); then laptop_entry > "$f" & pid=$!; fi
+  if [ "$LOCAL" != 1 ] && scratch && f=$(mktemp "$FLEET_TMP/laptop.XXXXXX"); then laptop_entry > "$f" & pid=$!; fi
   pool_json || rc=1
   [ -n "$pid" ] || return "$rc"
   wait "$pid"
@@ -832,6 +855,7 @@ cmd_attach() {
   fi
   if [ -n "${host:-}" ]; then
     [ -z "${TMUX:-}" ] || echo "fleet: inside tmux, so $g's tmux nests in this one; from a terminal outside tmux it is one" >&2
+    scratch_done
     attach_guest "$host" "$g" "$ip"
     return
   fi
@@ -846,7 +870,7 @@ show_window() {
   s=$(tmx display -p -t "$w" '#{session_name}' 2>/dev/null) || s=$(default_session)
   tmx select-window -t "$w" 2>/dev/null || true
   if [ -n "${TMUX:-}" ]; then tmx switch-client -t "=$s"
-  else exec tmux ${FLEET_TMUX_SOCKET:+-L "$FLEET_TMUX_SOCKET"} attach -t "=$s"; fi
+  else scratch_done; exec tmux ${FLEET_TMUX_SOCKET:+-L "$FLEET_TMUX_SOCKET"} attach -t "=$s"; fi
 }
 
 # The origin URL of this machine's checkout of repo $1: the one the cwd is in, else ~/repos/$1 or ~/repos/<folder>/$1.
@@ -882,6 +906,7 @@ claudes_laptop() {
     dir=$(pwd -P)
     case $dir/ in "$root"/*) ;; *) die "claudes: --host laptop: $dir isn't in $root, which is all the laptop's microVM sees" ;; esac
   fi
+  scratch_done
   exec vmssh -c "cd $(printf %q "/workspace${dir#"$root"}") && exec claudes${*:+ $(printf '%q ' "$@")}"
 }
 
@@ -905,7 +930,8 @@ cmd__claudes_laptop() {
 # terminal on the window of its host, the guest's tmux there on the pane it named (@@pane); shown nowhere when unattended
 start_in() {
   local th=$1 tip=$2 via=$3 unatt=$4 cmd=$5 log rc pane out w
-  log=$(mktemp "${TMPDIR:-/tmp}/fleet-claudes.XXXXXX") || die "claudes: no temporary file"
+  scratch || exit 1
+  log=$(mktemp "$FLEET_TMP/claudes.XXXXXX") || die "claudes: no temporary file"
   gssh plain "$tip" "$via" "$cmd" </dev/null 2>&1 | tee "$log" | grep --line-buffered -v '^@@'
   rc=${PIPESTATUS[0]}
   pane=$(sed -n 's/^@@pane \(%[0-9]*\)$/\1/p' "$log" | head -n 1); rm -f -- "$log"

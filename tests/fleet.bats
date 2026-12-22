@@ -16,7 +16,10 @@ setup() {
   export FLEET_REFRESH=600   # the dashboard asks again at Enter, as the tests say
   export FLEET_HOSTNAME=laptop   # the client tag in the guests' tmux: laptop-fleet (--local's tests: nixos)
   export HOME=$BATS_TEST_TMPDIR/home   # no real ~/.agentvm key leaks in
-  mkdir -p "$HOME"
+  # fleet's temporary files in the test's folder, which bats removes: teardown's kill-server ends fzf, which SIGKILLs
+  # the dashboard's fleet commands, whose folders the next fleet would sweep, the last one's never
+  export TMPDIR=$BATS_TEST_TMPDIR/tmp
+  mkdir -p "$HOME" "$TMPDIR"
   unset AGENTVM_KEY
   unset TMUX TMUX_PANE
 }
@@ -92,6 +95,30 @@ wait_log() {
   run "$FLEET" ls
   [ "$status" -eq 0 ]
   [ "$output" = $'nixos agentvm-repos 192.168.122.51\nthinkcentre agentvm-thinkrepos 192.168.123.51\nbox3 - -' ]
+}
+
+@test "temporary files: none left after a run, and a killed fleet's folder removed by the next, a live one's kept" {
+  run "$FLEET" ls
+  [ "$status" -eq 0 ]
+  [ -z "$(ls -A "$TMPDIR")" ]
+  sleep 600 & live=$!
+  ( exit 0 ) & dead=$!; wait "$dead"
+  mkdir "$TMPDIR/fleet.$dead.aaaaaa" "$TMPDIR/fleet.$live.bbbbbb" "$TMPDIR/fleet.x.cccccc"
+  run "$FLEET" ls
+  kill "$live"
+  [ "$status" -eq 0 ]
+  [ "$(ls -A "$TMPDIR" | sort | tr '\n' ' ')" = "fleet.$live.bbbbbb fleet.x.cccccc " ]
+}
+
+@test "temporary files: a fleet still running keeps its folder while another fleet starts and ends" {
+  touch "$FLEET_FIXTURES/slow-nixos"
+  "$FLEET" ls > "$BATS_TEST_TMPDIR/first" 2>&1 & first=$!
+  sleep 0.5
+  run "$FLEET" ls
+  wait "$first"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/first")" = $'nixos agentvm-repos 192.168.122.51\nthinkcentre agentvm-thinkrepos 192.168.123.51\nbox3 - -' ]
+  [ -z "$(ls -A "$TMPDIR")" ]
 }
 
 @test "ls --local: only this host's projects.json (D4)" {
