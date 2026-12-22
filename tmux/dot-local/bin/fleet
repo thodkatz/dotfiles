@@ -38,12 +38,22 @@ ANSWER='' ASKER='' ASKER_HOST='' ASKER_GUEST=''
 
 die() { echo "fleet: $*" >&2; exit 1; }
 
-# Temporary files go in FLEET_TMP, a directory of this process's (scratch_init, from main), removed however fleet ends,
-# a signal included: killed with its tmux (a restart, a test's teardown) mid-call, fleet left its files in $TMPDIR by
-# the thousand (2026-12-22). A subshell runs no EXIT trap of its parent's; an exec skips it, so scratch_done first
+# Temporary files go in FLEET_TMP, made on first use (scratch) and removed however that shell ends, a signal included:
+# killed with its tmux (a restart, a test's teardown) mid-call, fleet left its files in $TMPDIR by the thousand
+# (2026-12-22). Made on first use, so a command that needs none (_attach, which runs for days) holds none; a subshell
+# that makes it removes it at its own end (its EXIT trap), one that inherits it leaves it to its parent. An exec skips
+# the trap: scratch_done first. A SIGKILL skips it too (fzf ends the dashboard's bg-transform commands so): the folder is
+# named after its process, fleet.<pid>.*, and the next one removes those whose process is gone
 FLEET_TMP=''
-scratch_init() {
-  FLEET_TMP=$(mktemp -d "${TMPDIR:-/tmp}/fleet.XXXXXX") || die "no temporary directory in ${TMPDIR:-/tmp}"
+scratch() {
+  [ -n "$FLEET_TMP" ] && [ -d "$FLEET_TMP" ] && return 0
+  local d p
+  for d in "${TMPDIR:-/tmp}"/fleet.*.*; do
+    [ -d "$d" ] && [ -O "$d" ] || continue
+    p=${d##*/fleet.}; p=${p%%.*}
+    [[ $p =~ ^[0-9]+$ ]] && ! kill -0 "$p" 2>/dev/null && rm -rf -- "$d"
+  done
+  FLEET_TMP=$(mktemp -d "${TMPDIR:-/tmp}/fleet.$BASHPID.XXXXXX") || { FLEET_TMP=''; echo "fleet: no temporary directory in ${TMPDIR:-/tmp}" >&2; return 1; }
   trap scratch_done EXIT
   trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 }
@@ -118,6 +128,7 @@ guests() {
   f=$(hosts_file)
   [ -r "$f" ] || return 1
   mux_dir
+  scratch || return 1
   tmp=$(mktemp -d "$FLEET_TMP/guests.XXXXXX") || return 1
   while read -r dest; do
     case $dest in ''|'#'*) continue ;; esac
@@ -327,7 +338,7 @@ ask_guest() {
 # with `pool` false; 1 when there is neither
 hosts_json() {
   local rc=0 f='' pid=''
-  if [ "$LOCAL" != 1 ] && f=$(mktemp "$FLEET_TMP/laptop.XXXXXX"); then laptop_entry > "$f" & pid=$!; fi
+  if [ "$LOCAL" != 1 ] && scratch && f=$(mktemp "$FLEET_TMP/laptop.XXXXXX"); then laptop_entry > "$f" & pid=$!; fi
   pool_json || rc=1
   [ -n "$pid" ] || return "$rc"
   wait "$pid"
@@ -917,6 +928,7 @@ cmd__claudes_laptop() {
 # terminal on the window of its host, the guest's tmux there on the pane it named (@@pane); shown nowhere when unattended
 start_in() {
   local th=$1 tip=$2 via=$3 unatt=$4 cmd=$5 log rc pane out w
+  scratch || exit 1
   log=$(mktemp "$FLEET_TMP/claudes.XXXXXX") || die "claudes: no temporary file"
   gssh plain "$tip" "$via" "$cmd" </dev/null 2>&1 | tee "$log" | grep --line-buffered -v '^@@'
   rc=${PIPESTATUS[0]}
@@ -1032,7 +1044,6 @@ EOF
 main() {
   if [ "${1:-}" = --local ]; then LOCAL=1; shift; fi
   guest_ssh_opts
-  scratch_init
   local cmd=${1:-attach}
   [ $# -eq 0 ] || shift
   case $cmd in
