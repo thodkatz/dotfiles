@@ -110,6 +110,17 @@ wait_log() {
   [ "$(ls -A "$TMPDIR" | sort | tr '\n' ' ')" = "fleet.$live.bbbbbb fleet.x.cccccc " ]
 }
 
+@test "temporary files: a fleet still running keeps its folder while another fleet starts and ends" {
+  touch "$FLEET_FIXTURES/slow-nixos"
+  "$FLEET" ls > "$BATS_TEST_TMPDIR/first" 2>&1 & first=$!
+  sleep 0.5
+  run "$FLEET" ls
+  wait "$first"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/first")" = $'nixos agentvm-repos 192.168.122.51\nthinkcentre agentvm-thinkrepos 192.168.123.51\nbox3 - -' ]
+  [ -z "$(ls -A "$TMPDIR")" ]
+}
+
 @test "ls --local: only this host's projects.json (D4)" {
   AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos run "$FLEET" --local ls
   [ "$status" -eq 0 ]

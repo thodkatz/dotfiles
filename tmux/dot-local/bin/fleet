@@ -43,21 +43,22 @@ die() { echo "fleet: $*" >&2; exit 1; }
 # (2026-12-22). Made on first use, so a command that needs none (_attach, which runs for days) holds none; a subshell
 # that makes it removes it at its own end (its EXIT trap), one that inherits it leaves it to its parent. An exec skips
 # the trap: scratch_done first. A SIGKILL skips it too (fzf ends the dashboard's bg-transform commands so): the folder is
-# named after its process, fleet.<pid>.*, and the next one removes those whose process is gone
+# named after its process, fleet.<pid>.*, and the next one removes those whose process is gone. The traps make bash
+# wait out a foreground child before a signal ends it, so a long one (attach_guest's ssh) is run after scratch_done
 FLEET_TMP=''
 scratch() {
   [ -n "$FLEET_TMP" ] && [ -d "$FLEET_TMP" ] && return 0
-  local d p
+  local d p me=$BASHPID   # this shell's, read here: inside $(mktemp ...) it is the substitution's, gone at once
   for d in "${TMPDIR:-/tmp}"/fleet.*.*; do
     [ -d "$d" ] && [ -O "$d" ] || continue
     p=${d##*/fleet.}; p=${p%%.*}
     [[ $p =~ ^[0-9]+$ ]] && ! kill -0 "$p" 2>/dev/null && rm -rf -- "$d"
   done
-  FLEET_TMP=$(mktemp -d "${TMPDIR:-/tmp}/fleet.$BASHPID.XXXXXX") || { FLEET_TMP=''; echo "fleet: no temporary directory in ${TMPDIR:-/tmp}" >&2; return 1; }
+  FLEET_TMP=$(mktemp -d "${TMPDIR:-/tmp}/fleet.$me.XXXXXX") || { FLEET_TMP=''; echo "fleet: no temporary directory in ${TMPDIR:-/tmp}" >&2; return 1; }
   trap scratch_done EXIT
   trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 }
-scratch_done() { [ -z "$FLEET_TMP" ] || rm -rf -- "$FLEET_TMP"; FLEET_TMP=''; }
+scratch_done() { [ -z "$FLEET_TMP" ] || rm -rf -- "$FLEET_TMP"; FLEET_TMP=''; trap - EXIT HUP INT TERM; }
 
 # tmux on the fleet's server: FLEET_TMUX_SOCKET and FLEET_TMUX_CONF are for
 # the tests, which run a private server with no config.
@@ -854,6 +855,7 @@ cmd_attach() {
   fi
   if [ -n "${host:-}" ]; then
     [ -z "${TMUX:-}" ] || echo "fleet: inside tmux, so $g's tmux nests in this one; from a terminal outside tmux it is one" >&2
+    scratch_done
     attach_guest "$host" "$g" "$ip"
     return
   fi
