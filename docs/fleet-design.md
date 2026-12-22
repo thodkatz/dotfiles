@@ -620,7 +620,7 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
 
    Rewritten in the decisions above, *Dashboard*, `README.md` and `fleet help`.
 37. **The laptop's microVM from a host: `fleet --local` lists it** (decisions 16, 21) — `folded`. The user, 2026-12-21
-   (nixed's `docs/work/laptop-guest.md`): that microVM is linked with the hosts' guests on one tailnet port, seen while the
+   (nixed's `microvms/README.md`): that microVM is linked with the hosts' guests on one tailnet port, seen while the
    laptop is on, and started on only by name. This undoes "never under `--local`" and Clarification 35's "the hosts still
    can't reach that VM". A start there uses the checkout the laptop has, not a second clone, hence `clones --checkout`.
 
