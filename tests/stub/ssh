@@ -39,7 +39,7 @@ case $cmd in
       jq --arg ip "$dest" '(.hosts[] | select(.ip == $ip) | .host) as $me | .me = $me | .hosts |= map(.local = (.ip == $ip))' "$fx/hosts.json"
     fi ;;
   *'methodology hosts --pick'*)
-    if [ -e "$fx/pick-error" ]; then echo '{"error": "--host nope: no such host in the pool (nixos, thinkcentre, box3)", "hosts": []}'; exit 1; fi
+    if [ -e "$fx/pick-error" ]; then echo '{"error": "--host nope: no such host in the pool (nixos, zorbas, box3)", "hosts": []}'; exit 1; fi
     # a host named: that one; else the pick
     h=$(sed -n 's/.* --host \([a-z0-9]*\) .*/\1/p' <<<"$cmd")
     if [ -n "$h" ] && [ -e "$fx/pick-$h.json" ]; then cat "$fx/pick-$h.json"

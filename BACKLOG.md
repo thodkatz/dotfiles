@@ -23,7 +23,7 @@ Due soon: what someone said to do next, and what waits on the user. Keep it shor
   their theme is plain `dark` now. Its own small change in the `claude` package — from PR #14's handoff; due: asked for,
   not built.
 - The status line on the hosts and in every guest without hand setup, a change in nixed (the user asked how,
-  2026-11-15): `modules/home.nix` links the renderer with `linkDotfile` as it does `fleet` (thinkcentre and nixos, one
+  2026-11-15): `modules/home.nix` links the renderer with `linkDotfile` as it does `fleet` (zorbas and nixos, one
   switch each) and installs the pinned claude-powerline; `microvms/guest/base.nix` does the same for the guests, where a
   guest whose `/workspace` is one project has no `/workspace/dotfiles` to link from, so nixed has to carry the renderer
   there. To check first: that the renderer finds its config through home-manager's link, and that Claude Code on a host

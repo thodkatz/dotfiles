@@ -28,7 +28,7 @@ in resets it. The `systemd` package's `battery-notify.timer` runs it every minut
 `systemctl --user enable --now battery-notify.timer` (needs `libnotify`).
 
 `repos-pull` keeps `~/repos-vault`, one Obsidian vault of the markdown and text files under every `~/repos`, about
-a second behind, and sends back the notes you write in it. It has a folder per machine: `thinkcentre/`, `nixos/`
+a second behind, and sends back the notes you write in it. It has a folder per machine: `zorbas/`, `nixos/`
 and `laptop/`, this laptop's own `~/repos`. Each folder holds:
 - `repos/<repo>`, each checkout;
 - `worktrees/<repo>/<name>`, the agents' worktrees. They sit under `.claude/worktrees` there, a dot folder that
@@ -83,7 +83,7 @@ The `systemd` package's `repos-pull@<host>.service` runs that loop, one per mach
 sudo pacman -S rsync obsidian inotify-tools
 repos-pull key        # makes ~/.ssh/repos-pull; its public half goes into nixed (both hosts switched after)
 repos-pull once       # the first pass, for every machine; then, to keep them current:
-systemctl --user enable --now repos-pull@thinkcentre.service repos-pull@nixos.service repos-pull@laptop.service
+systemctl --user enable --now repos-pull@zorbas.service repos-pull@nixos.service repos-pull@laptop.service
 ```
 
 Then, once, in Obsidian: *Open folder as vault* with `~/repos-vault`. Its name, `repos-vault`, is what the autostart
@@ -235,7 +235,7 @@ session, `fleet`, whatever host they run on, and nothing more: its windows are t
   `vmagents` (never unasked). fleet reaches it over its sshd, on the port of `localhost` that agentvm forwards, with
   smolvm's key (`~/.smolvm/keys/id_ed25519`): nothing to set up. A machine without `smolvm` and agentvm (on `PATH`, or
   checked out in `~/repos` or a folder of it) has no such window; `fleet doctor` says why.
-- **A window per host**, named for it (`nixos`, `thinkcentre`): that host's guest's tmux, attached over ssh, opening
+- **A window per host**, named for it (`nixos`, `zorbas`): that host's guest's tmux, attached over ssh, opening
   on its home session `agents` and workmux's dashboard there (Enter on an agent goes to its window). `C-b` is the
   guest's tmux: `C-b s` its projects' sessions, `C-b w` the tree of them and their agents, `C-b H` home.
 
@@ -297,11 +297,11 @@ tmux set -u -t agents status-left   # the UNATTENDED block comes back at the nex
 
 Setup on the laptop, after the tmux setup above: `tailscale up --accept-routes` (the guests are reached over the
 hosts' advertised routes). The guests trust only their own host's agentvm key, so copy each host's key once and
-let `~/.ssh/config` pick it by subnet (nixos's guests are on `192.168.122.*`, thinkcentre's on `192.168.123.*`):
+let `~/.ssh/config` pick it by subnet (nixos's guests are on `192.168.122.*`, zorbas's on `192.168.123.*`):
 
 ```shell
 scp theo@nixos:.agentvm/keys/id_ed25519 ~/.ssh/agentvm-nixos
-scp theo@thinkcentre:.agentvm/keys/id_ed25519 ~/.ssh/agentvm-thinkcentre
+scp theo@zorbas:.agentvm/keys/id_ed25519 ~/.ssh/agentvm-zorbas
 cat >> ~/.ssh/config <<'CONF'
 Host 192.168.122.*
   User agentvm
@@ -309,7 +309,7 @@ Host 192.168.122.*
   StrictHostKeyChecking accept-new
 Host 192.168.123.*
   User agentvm
-  IdentityFile ~/.ssh/agentvm-thinkcentre
+  IdentityFile ~/.ssh/agentvm-zorbas
   StrictHostKeyChecking accept-new
 CONF
 ```

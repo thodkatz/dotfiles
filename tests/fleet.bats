@@ -94,7 +94,7 @@ wait_log() {
 @test "ls: one line per guest with its host, an unreachable host one '- -' line, not a failure (D4, D9)" {
   run "$FLEET" ls
   [ "$status" -eq 0 ]
-  [ "$output" = $'nixos agentvm-repos 192.168.122.51\nthinkcentre agentvm-thinkrepos 192.168.123.51\nbox3 - -' ]
+  [ "$output" = $'nixos agentvm-repos 192.168.122.51\nzorbas agentvm-zorbas 192.168.123.51\nbox3 - -' ]
 }
 
 @test "temporary files: none left after a run, and a killed fleet's folder removed by the next, a live one's kept" {
@@ -117,7 +117,7 @@ wait_log() {
   run "$FLEET" ls
   wait "$first"
   [ "$status" -eq 0 ]
-  [ "$(cat "$BATS_TEST_TMPDIR/first")" = $'nixos agentvm-repos 192.168.122.51\nthinkcentre agentvm-thinkrepos 192.168.123.51\nbox3 - -' ]
+  [ "$(cat "$BATS_TEST_TMPDIR/first")" = $'nixos agentvm-repos 192.168.122.51\nzorbas agentvm-zorbas 192.168.123.51\nbox3 - -' ]
   [ -z "$(ls -A "$TMPDIR")" ]
 }
 
@@ -134,7 +134,7 @@ wait_log() {
   run "$FLEET" up
   [ "$status" -eq 0 ]
   run fwins
-  [ "$output" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|nixos|nixos' 'fleet|thinkcentre|thinkcentre' 'fleet|box3|box3')" ]
+  [ "$output" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|nixos|nixos' 'fleet|zorbas|zorbas' 'fleet|box3|box3')" ]
   [ "$(t list-sessions -F '#S')" = fleet ]
   [ "$(t show -gv @fleet-booted-fleet)" = f3 ]
   [ "$(t show -t =fleet: -v @fleet-mode)" = remote ]
@@ -149,7 +149,7 @@ wait_log() {
   grep 'att attach' "$FLEET_FIXTURES/ssh.log" | grep -q 'ssh -t -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new agentvm@192.168.123.51 p='
   grep 'att attach' "$FLEET_FIXTURES/ssh.log" | grep -qF "set -sF \"@fleet-client-\$k\" '#{client_name} #{client_pid}'"
   ! grep 'att attach' "$FLEET_FIXTURES/ssh.log" | grep -q ControlMaster || false
-  [[ "$(t display -p -t '=fleet:thinkcentre' '#{pane_start_command}')" == *fleet*_attach*thinkcentre*192.168.123.51* ]]
+  [[ "$(t display -p -t '=fleet:zorbas' '#{pane_start_command}')" == *fleet*_attach*zorbas*192.168.123.51* ]]
 }
 
 @test "dashboard: an fzf list, every reachable host's agents with project, host, status and task in titled columns; a table of each host's state" {
@@ -160,17 +160,17 @@ wait_log() {
   wait_dash 'S3 clones'
   run t capture-pane -p -t =fleet:dashboard
   [[ "$output" == *'fleet   '*'   from agentvm-repos (nixos)'* ]]
-  [[ "$output" == *$'HOST          STATE   FREE      PSI      LOAD/CPU   AGENTS\n'* ]]
-  [[ "$output" == *$'nixos         ok      4.7 GiB   0.09 %   0.46       5\n'* ]]
-  [[ "$output" == *$'thinkcentre   ok      5.1 GiB   0.01 %   0.61       2\n'* ]]
-  [[ "$output" == *'box3          unreachable: no answer in 6 s'* ]]
+  [[ "$output" == *$'HOST     STATE   FREE      PSI      LOAD/CPU   AGENTS\n'* ]]
+  [[ "$output" == *$'nixos    ok      4.7 GiB   0.09 %   0.46       5\n'* ]]
+  [[ "$output" == *$'zorbas   ok      5.1 GiB   0.01 %   0.61       2\n'* ]]
+  [[ "$output" == *'box3     unreachable: no answer in 6 s'* ]]
   [[ "$output" == *'Enter: go to the agent    type: filter    Esc: clear it    ctrl-r: ask again'* ]]
   [[ "$output" != *'·'* ]]
   [[ "$output" == *'agent>'* ]]
   [[ "$output" == *'7/7'* ]]
-  [[ "$output" == *$'PROJECT             HOST          STATUS    TASK\n'* ]]
-  [[ "$output" == *$'(home)              nixos         -         scratch\n'*$'agent-methodology   nixos         working   long name\n'*$'ethaae              thinkcentre   working   ΕΘΑΑΕ auditor dashboard\n'* ]]
-  [[ "$output" == *$'nixed               nixos         working   S2b one tmux across machines\n'*$'nixed               nixos         done      Cross-host roadmap\n'*$'nixed               thinkcentre   waiting   S3 clones'* ]]
+  [[ "$output" == *$'PROJECT             HOST     STATUS    TASK\n'* ]]
+  [[ "$output" == *$'(home)              nixos    -         scratch\n'*$'agent-methodology   nixos    working   long name\n'*$'ethaae              zorbas   working   ΕΘΑΑΕ auditor dashboard\n'* ]]
+  [[ "$output" == *$'nixed               nixos    working   S2b one tmux across machines\n'*$'nixed               nixos    done      Cross-host roadmap\n'*$'nixed               zorbas   waiting   S3 clones'* ]]
   # the status in colour
   t capture-pane -p -e -t =fleet:dashboard | grep -qF $'\e[1m\e[31mwaiting'
   # its first list was up's answer: the hosts asked once
@@ -186,11 +186,11 @@ wait_log() {
   query 'S3 cl'
   enter_until '[ "$(where)" != fleet:dashboard ]'
   # the view here: the dashboard and a window per host, no other session (Clarification 33)
-  [ "$(where)" = 'fleet:thinkcentre' ]
+  [ "$(where)" = 'fleet:zorbas' ]
   [ "$(t list-sessions -F '#S')" = fleet ]
   grep -q "agentvm@192.168.123.51 tmux display -p -t %5 '#{session_name}' || exit 3; tmux select-window -t %5; .*@fleet-client-laptop-fleet.* tmux switch-client -c .* -t %5" "$FLEET_FIXTURES/ssh.log"
   [ "$(cat "$FLEET_FIXTURES/selected")" = $'select 192.168.123.51 %5\nswitch 192.168.123.51 laptop-fleet %5' ]
-  wait_dash 'went to nixed on thinkcentre (pane %5)'
+  wait_dash 'went to nixed on zorbas (pane %5)'
   # a host's window closed: made again, its attach on the agent, not on the guest's dashboard, which would undo it
   t kill-window -t '=fleet:nixos'
   t switch-client -c "$(t list-clients -F '#{client_name}')" -t =fleet:dashboard
@@ -206,8 +206,8 @@ wait_log() {
   t switch-client -c "$(t list-clients -F '#{client_name}')" -t =fleet:dashboard
   query 'ethaae'
   enter_until '[ "$(where)" != fleet:dashboard ]'
-  [ "$(where)" = 'fleet:thinkcentre' ]
-  [[ "$(t display -p -t '=fleet:thinkcentre' '#{pane_start_command}')" == *_attach*thinkcentre*192.168.123.51*%4* ]]
+  [ "$(where)" = 'fleet:zorbas' ]
+  [[ "$(t display -p -t '=fleet:zorbas' '#{pane_start_command}')" == *_attach*zorbas*192.168.123.51*%4* ]]
   wait_log "agentvm@192.168.123.51 p=%4 k=laptop-fleet"
 }
 
@@ -219,11 +219,11 @@ wait_log() {
   client
   wait_dash 'S3 clones'
   ! t capture-pane -p -t =fleet:dashboard | grep -q 'ghost' || false
-  # thinkcentre's guest stops answering after the ask: its agent picked is said, nothing switched, the hosts asked again
+  # zorbas's guest stops answering after the ask: its agent picked is said, nothing switched, the hosts asked again
   touch "$FLEET_FIXTURES/fail-192.168.123.51"
   n=$(grep -c 'methodology hosts --json' "$FLEET_FIXTURES/ssh.log")
   query 'S3 cl'
-  enter_until "t capture-pane -p -t =fleet:dashboard | grep -qF \"thinkcentre doesn't answer now: its agents can't be reached: asking again\""
+  enter_until "t capture-pane -p -t =fleet:dashboard | grep -qF \"zorbas doesn't answer now: its agents can't be reached: asking again\""
   [ "$(where)" = 'fleet:dashboard' ]
   for _ in $(seq 50); do [ "$(grep -c 'methodology hosts --json' "$FLEET_FIXTURES/ssh.log")" -gt "$n" ] && break; sleep 0.1; done
   [ "$(grep -c 'methodology hosts --json' "$FLEET_FIXTURES/ssh.log")" -gt "$n" ]
@@ -239,7 +239,7 @@ wait_log() {
   [ "$(grep -c 'methodology hosts --json' "$FLEET_FIXTURES/ssh.log")" -gt "$n" ]
   query 'ethaae'
   enter_until '[ "$(where)" != fleet:dashboard ]'
-  [ "$(where)" = 'fleet:thinkcentre' ]
+  [ "$(where)" = 'fleet:zorbas' ]
 }
 
 @test "dashboard: the preview is the selected agent's last lines, from its guest; a gone one says so" {
@@ -283,12 +283,12 @@ wait_log() {
   cp "$FLEET_FIXTURES/hosts.json" "$BATS_TEST_TMPDIR/all.json"
   jq 'del(.hosts[1])' "$BATS_TEST_TMPDIR/all.json" > "$FLEET_FIXTURES/hosts.json"
   "$FLEET" up
-  ! t list-windows -t =fleet -F '#W' | grep -qx thinkcentre || false
+  ! t list-windows -t =fleet -F '#W' | grep -qx zorbas || false
   wait_dash 'scratch'
   jq '.hosts[0] += {"ok": false, "error": "no answer in 6 s", "sessions": null}' "$BATS_TEST_TMPDIR/all.json" > "$FLEET_FIXTURES/hosts.json"
   t send-keys -t =fleet:dashboard C-r
-  for _ in $(seq 50); do t list-windows -t =fleet -F '#W' | grep -qx thinkcentre && break; sleep 0.1; done
-  [ "$(fwins)" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|nixos|nixos' 'fleet|box3|box3' 'fleet|thinkcentre|thinkcentre')" ]
+  for _ in $(seq 50); do t list-windows -t =fleet -F '#W' | grep -qx zorbas && break; sleep 0.1; done
+  [ "$(fwins)" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|nixos|nixos' 'fleet|box3|box3' 'fleet|zorbas|zorbas')" ]
 }
 
 @test "sync: the asker down, the next guest answers; the one that answered is asked first next time" {
@@ -296,7 +296,7 @@ wait_log() {
   run "$FLEET" up
   [ "$status" -eq 0 ]
   t list-windows -t =fleet -F '#W' | grep -qx nixos
-  [ "$(cat "$FLEET_STATE/fleet/asker")" = 'thinkcentre agentvm-thinkrepos 192.168.123.51' ]
+  [ "$(cat "$FLEET_STATE/fleet/asker")" = 'zorbas agentvm-zorbas 192.168.123.51' ]
   wait_dash 'S3 clones'   # fzf up: a key before that is lost
   : > "$FLEET_FIXTURES/ssh.log"
   t send-keys -t =fleet:dashboard C-r
@@ -317,7 +317,7 @@ wait_log() {
 }
 
 @test "attach: a host down says so, keeps its window, and attaches again at Enter or once it answers" {
-  touch "$FLEET_FIXTURES/fail-192.168.122.51"   # thinkcentre's guest answers for every host
+  touch "$FLEET_FIXTURES/fail-192.168.122.51"   # zorbas's guest answers for every host
   "$FLEET" up
   for _ in $(seq 50); do t capture-pane -p -t '=fleet:nixos' | grep -q "not attached" && break; sleep 0.1; done
   t capture-pane -p -t '=fleet:nixos' | grep -qx "\[fleet\] nixos not attached; Enter or 15 s attaches again"
@@ -366,10 +366,10 @@ wait_log() {
   run "$FLEET" --local up
   [ "$status" -eq 0 ]
   run fwins
-  [ "$output" = "$(printf '%s\n' 'fleet-nixos|dashboard|' 'fleet-nixos|nixos|nixos' 'fleet-nixos|thinkcentre|thinkcentre' 'fleet-nixos|box3|box3')" ]
+  [ "$output" = "$(printf '%s\n' 'fleet-nixos|dashboard|' 'fleet-nixos|nixos|nixos' 'fleet-nixos|zorbas|zorbas' 'fleet-nixos|box3|box3')" ]
   [ "$(t show -t =fleet-nixos: -v @fleet-mode)" = local ]
   ! grep -q 'theo@' "$FLEET_FIXTURES/ssh.log"
-  # its own guest straight, thinkcentre's through it, each with a terminal
+  # its own guest straight, zorbas's through it, each with a terminal
   wait_log "nested 192.168.122.51 -> -t .*agentvm@192.168.123.51 p='' k=nixos-fleet-nixos"
   grep 'agentvm@192.168.122.51 ssh' "$FLEET_FIXTURES/ssh.log" | grep -q '^ssh -t '
   wait_log "^ssh -t .*agentvm@192.168.122.51 p='' k=nixos-fleet-nixos"
@@ -456,7 +456,7 @@ wait_win() {
 @test "laptop: running, its window comes last and attaches its guest's tmux over ssh on localhost, with smolvm's key, in a login shell" {
   laptop_machine running
   "$FLEET" up
-  [ "$(fwins)" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|nixos|nixos' 'fleet|thinkcentre|thinkcentre' 'fleet|box3|box3' 'fleet|laptop|laptop')" ]
+  [ "$(fwins)" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|nixos|nixos' 'fleet|zorbas|zorbas' 'fleet|box3|box3' 'fleet|laptop|laptop')" ]
   wait_log "agentvm@localhost:29229 p='' k=laptop-fleet r=0 .*att attach -t =agents"
   grep "agentvm@localhost bash -lc .*att" "$FLEET_FIXTURES/ssh.log" | grep -q -- "^ssh -t .* -o IdentitiesOnly=yes -i $HOME/.smolvm/keys/id_ed25519 -p 29229 agentvm@localhost"
   # smolvm was only asked, and agentvm's vmssh, which starts a machine, not called
@@ -471,7 +471,7 @@ wait_win() {
   wait_dash 'Laptop tags'
   wait_log "agentvm@localhost:29229 p='' k=laptop-fleet"
   run t capture-pane -p -t =fleet:dashboard
-  [[ "$output" == *'dwm       laptop        waiting   Laptop tags'* ]]
+  [[ "$output" == *'dwm       laptop   waiting   Laptop tags'* ]]
   grep -qE '^ *laptop +ok +[0-9.]+ GiB .* 1$' <<<"$output"
   query 'Laptop t'
   wait_dash 'screen of %1 on localhost:29229'
@@ -485,7 +485,7 @@ wait_win() {
   laptop_machine stopped
   "$FLEET" up
   wait_win laptop "[fleet] the laptop's microVM (agentvm-repos) is off; Enter starts it"
-  wait_dash 'laptop        off: Enter in its window (C-a w) starts its microVM'
+  wait_dash 'laptop   off: Enter in its window (C-a w) starts its microVM'
   t send-keys -t =fleet:dashboard C-r
   sleep 1
   [ ! -e "$FLEET_FIXTURES/vmssh.log" ]
@@ -614,7 +614,7 @@ peer() {
 }
 
 @test "laptop: doctor says its state, running, off or none, and names its ssh when it fails" {
-  printf 'theo@nixos\ntheo@thinkcentre\n' > "$FLEET_HOSTS_FILE"
+  printf 'theo@nixos\ntheo@zorbas\n' > "$FLEET_HOSTS_FILE"
   run "$FLEET" doctor
   [ "$status" -eq 0 ]
   [[ "$output" == *'ok    laptop: no window for it (no smolvm on PATH)'* ]]
@@ -674,8 +674,8 @@ wait_where() { for _ in $(seq 80); do [ "$(where)" = "$1" ] && return 0; sleep 0
   [ "$(grep -cE '(~|/).*repos/dotfiles$' <<<"$output")" = 1 ]
   [ "$(grep -c dotfiles <<<"$output")" = 1 ]
   grep -qE 'dwm .*repos/personal/dwm$' <<<"$output"
-  grep -qE 'nixed +on nixos, thinkcentre$' <<<"$output"
-  grep -qE 'ethaae +on thinkcentre$' <<<"$output"
+  grep -qE 'nixed +on nixos, zorbas$' <<<"$output"
+  grep -qE 'ethaae +on zorbas$' <<<"$output"
   ! grep -qE 'vendored|notes' <<<"$output" || false
   choose_line repo ethaae
   t send-keys -t =fleet:dashboard Enter
@@ -683,7 +683,7 @@ wait_where() { for _ in $(seq 80); do [ "$(where)" = "$1" ] && return 0; sleep 0
   run t capture-pane -p -t =fleet:dashboard
   grep -qE 'auto +the pick: the host with the most free memory' <<<"$output"
   grep -qE 'nixos +4.7 GiB free' <<<"$output"
-  grep -qE 'thinkcentre +5.1 GiB free' <<<"$output"
+  grep -qE 'zorbas +5.1 GiB free' <<<"$output"
   grep -qE 'box3 +unreachable: no answer in 6 s' <<<"$output"
   grep -qE 'laptop +no checkout of ethaae in ' <<<"$output"
 }
@@ -692,7 +692,7 @@ wait_where() { for _ in $(seq 80); do [ "$(where)" = "$1" ] && return 0; sleep 0
   new_setup
   pick_repo dwm
   t send-keys -t =fleet:dashboard Enter     # auto is first
-  wait_where fleet:thinkcentre
+  wait_where fleet:zorbas
   grep 'methodology hosts --pick' "$FLEET_FIXTURES/ssh.log" | grep -q -- '--repo dwm'
   ! grep 'methodology hosts --pick' "$FLEET_FIXTURES/ssh.log" | grep -q -- ' --host ' || false
   grep -q 'agentvm@192.168.123.51 .*cd /workspace/dwm && AGENT_PLACED_FROM=laptop methodology next' "$FLEET_FIXTURES/ssh.log"
@@ -700,9 +700,9 @@ wait_where() { for _ in $(seq 80); do [ "$(where)" = "$1" ] && return 0; sleep 0
   wait_dash 'started a session in dwm (auto)'
 }
 
-@test "ctrl-n: a host named takes it: nixos, thinkcentre" {
+@test "ctrl-n: a host named takes it: nixos, zorbas" {
   new_setup
-  for h in nixos:192.168.122.51 thinkcentre:192.168.123.51; do
+  for h in nixos:192.168.122.51 zorbas:192.168.123.51; do
     pick_repo dwm
     choose_line where "${h%:*}"
     t send-keys -t =fleet:dashboard Enter
@@ -761,7 +761,7 @@ wait_where() { for _ in $(seq 80); do [ "$(where)" = "$1" ] && return 0; sleep 0
   run "$FLEET" --local _repos
   grep -qP '^nixed\tnixed ' <<<"$output"
   run "$FLEET" --local _places nixed
-  [ "$(cut -f 1 <<<"$output")" = $'auto\nnixos\nthinkcentre\nbox3' ]
+  [ "$(cut -f 1 <<<"$output")" = $'auto\nnixos\nzorbas\nbox3' ]
   [[ "$output" != *laptop* ]]
 }
 
@@ -798,14 +798,14 @@ wait_where() { for _ in $(seq 80); do [ "$(where)" = "$1" ] && return 0; sleep 0
   mkdir -p "$BATS_TEST_TMPDIR/repos/nixed/docs"
   cd "$BATS_TEST_TMPDIR/repos/nixed/docs"
   FLEET_REPOS=$BATS_TEST_TMPDIR/repos FLEET_HOSTNAME=laptop TMUX=/fake,1,0 run "$FLEET" claudes --model opus "say hi"
-  [[ "$output" == *'claudes: nixed on thinkcentre (192.168.123.51): thinkcentre: the most free memory, 5.1 GiB'* ]]
+  [[ "$output" == *'claudes: nixed on zorbas (192.168.123.51): zorbas: the most free memory, 5.1 GiB'* ]]
   [[ "$output" == *'Started a session in /workspace/nixed, attended.'* ]]
   [[ "$output" != *'@@pane'* ]]
   grep 'methodology hosts --pick' "$FLEET_FIXTURES/ssh.log" | grep -q 'agentvm@192.168.122.51 .*--repo nixed.* --json'
   grep -q "agentvm@192.168.123.51 cd /workspace/nixed && AGENT_PLACED_FROM=laptop methodology next --model opus say\\\\ hi" "$FLEET_FIXTURES/ssh.log"
   grep -q "agentvm@192.168.123.51 tmux display -p -t %7 .*tmux select-window -t %7" "$FLEET_FIXTURES/ssh.log"
   # its host's window, the current one of fleet's session (a real client's would be switched there: none here)
-  [ "$(t display -p -t =fleet: '#W')" = thinkcentre ]
+  [ "$(t display -p -t =fleet: '#W')" = zorbas ]
   [ "$(t show -gv @fleet-booted-fleet)" = f3 ]
 }
 
@@ -871,17 +871,17 @@ wait_where() { for _ in $(seq 80); do [ "$(where)" = "$1" ] && return 0; sleep 0
   touch "$FLEET_FIXTURES/pick-error"
   run "$FLEET" claudes --repo nixed --host nope "x"
   [ "$status" -eq 1 ]
-  [ "$output" = 'fleet: claudes: --host nope: no such host in the pool (nixos, thinkcentre, box3)' ]
+  [ "$output" = 'fleet: claudes: --host nope: no such host in the pool (nixos, zorbas, box3)' ]
   ! grep -q 'methodology next' "$FLEET_FIXTURES/ssh.log" || false
   rm "$FLEET_FIXTURES/pick-error"; touch "$FLEET_FIXTURES/nopane"
   run "$FLEET" claudes --repo nixed "x"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'claudes: thinkcentre named no pane to show'* ]]
+  [[ "$output" == *'claudes: zorbas named no pane to show'* ]]
   ! grep -q 'tmux select-window' "$FLEET_FIXTURES/ssh.log" || false
   rm "$FLEET_FIXTURES/nopane"; echo 1 > "$FLEET_FIXTURES/next-exit"
   run "$FLEET" claudes --repo nixed "x"
   [ "$status" -eq 1 ]
-  [[ "$output" == *'fleet: claudes: methodology next on thinkcentre ended with exit 1 (above)' ]]
+  [[ "$output" == *'fleet: claudes: methodology next on zorbas ended with exit 1 (above)' ]]
 }
 
 # A stub vmssh, agentvm's: it runs what it is given with /workspace as this test's repos and claudes a stub that
@@ -943,7 +943,7 @@ EOF
   wait_dash 'screen of %5 on 192.168.123.51' fleet-nixos
   grep -q 'nested 192.168.122.51 -> .*agentvm@192.168.123.51 tmux capture-pane -p -e -t %5' "$FLEET_FIXTURES/ssh.log"
   enter_until '[ "$(where)" != fleet-nixos:dashboard ]' fleet-nixos
-  [ "$(where)" = 'fleet-nixos:thinkcentre' ]
+  [ "$(where)" = 'fleet-nixos:zorbas' ]
   grep -q 'nested 192.168.122.51 -> .*agentvm@192.168.123.51 tmux display -p -t %5 .*tmux select-window -t %5' "$FLEET_FIXTURES/ssh.log"
   grep -qx 'switch 192.168.123.51 nixos-fleet-nixos %5' "$FLEET_FIXTURES/selected"
   # its own host's agent straight
@@ -960,7 +960,7 @@ EOF
   TMUX=/fake,1,0 run "$FLEET" --local claudes --repo nixed "x"
   grep -q 'nested 192.168.122.51 -> .*agentvm@192.168.123.51 cd /workspace/nixed && AGENT_PLACED_FROM=nixos methodology next x' "$FLEET_FIXTURES/ssh.log"
   grep -q 'nested 192.168.122.51 -> .*agentvm@192.168.123.51 tmux display -p -t %7 .*tmux select-window -t %7' "$FLEET_FIXTURES/ssh.log"
-  [ "$(t display -p -t =fleet-nixos: '#W')" = thinkcentre ]
+  [ "$(t display -p -t =fleet-nixos: '#W')" = zorbas ]
 }
 
 # --- the attach: one guest from this terminal, the dashboard window ---------------
@@ -1000,11 +1000,11 @@ EOF
 @test "attach: one guest here but a pool of hosts behind it gets the session, which spans them" {
   export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
   run timeout 3 "$FLEET" --local   # no terminal here, so its own tmux attach fails; the session is made first
-  t list-windows -t =fleet-nixos -F '#W' | grep -qx thinkcentre
+  t list-windows -t =fleet-nixos -F '#W' | grep -qx zorbas
 }
 
 @test "attach GUEST: that guest from this terminal, of several; an unknown one dies" {
-  run timeout 3 "$FLEET" attach agentvm-thinkrepos
+  run timeout 3 "$FLEET" attach agentvm-zorbas
   [ "$status" -eq 124 ]
   grep -q 'agentvm@192.168.123.51 .*att attach' "$FLEET_FIXTURES/ssh.log"
   ! grep -q 'agentvm@192.168.122.51 .*att attach' "$FLEET_FIXTURES/ssh.log" || false
@@ -1021,9 +1021,9 @@ EOF
   run "$FLEET" doctor
   [ "$status" -eq 1 ]
   [[ "$output" == *'FAIL  ssh theo@box3'* ]]
-  [[ "$output" == *$'FAIL  ssh agentvm@192.168.123.51 (agentvm-thinkrepos): no ssh, or no tmux there\n      ssh: connect to host 192.168.123.51 port 22: Connection timed out'* ]]
+  [[ "$output" == *$'FAIL  ssh agentvm@192.168.123.51 (agentvm-zorbas): no ssh, or no tmux there\n      ssh: connect to host 192.168.123.51 port 22: Connection timed out'* ]]
   [[ "$output" == *'ok    ssh agentvm@192.168.122.51 (agentvm-repos): tmux'* ]]
-  [[ "$output" == *'ok    methodology hosts --json on agentvm-repos (192.168.122.51): nixos ok, thinkcentre ok, box3 unreachable'* ]]
+  [[ "$output" == *'ok    methodology hosts --json on agentvm-repos (192.168.122.51): nixos ok, zorbas ok, box3 unreachable'* ]]
   rm "$FLEET_FIXTURES/fail-192.168.123.51"; touch "$FLEET_FIXTURES/notmux-192.168.122.51"
   run "$FLEET" doctor
   [ "$status" -eq 1 ]
@@ -1039,27 +1039,27 @@ EOF
 }
 
 @test "doctor: all good exits 0 (D14)" {
-  printf 'theo@nixos\ntheo@thinkcentre\n' > "$FLEET_HOSTS_FILE"
+  printf 'theo@nixos\ntheo@zorbas\n' > "$FLEET_HOSTS_FILE"
   run "$FLEET" doctor
   [ "$status" -eq 0 ]
   [[ "$output" != *FAIL* ]]
   [[ "$output" == *'ok    ssh theo@nixos'* ]]
   [[ "$output" == *'ok    fzf'* ]]
   [[ "$output" == *'ok    route to 192.168.123.51 via tailscale'* ]]
-  [[ "$output" == *'ok    ssh agentvm@192.168.123.51 (agentvm-thinkrepos): tmux'* ]]
+  [[ "$output" == *'ok    ssh agentvm@192.168.123.51 (agentvm-zorbas): tmux'* ]]
 }
 
 @test "doctor --local: every other host's guest through this one's, an unreachable one named with ssh's reason" {
   export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
   run "$FLEET" --local doctor
   [ "$status" -eq 1 ]
-  [[ "$output" == *'ok    ssh agentvm@192.168.123.51 (agentvm-thinkrepos on thinkcentre) through agentvm-repos: tmux'* ]]
+  [[ "$output" == *'ok    ssh agentvm@192.168.123.51 (agentvm-zorbas on zorbas) through agentvm-repos: tmux'* ]]
   [[ "$output" == *$'FAIL  ssh agentvm@192.168.124.51 (agentvm-box3 on box3) through agentvm-repos: no ssh, or no tmux there\n      ssh: connect to host 192.168.124.51 port 22: Connection timed out'* ]]
   grep -q 'nested 192.168.122.51 -> -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new agentvm@192.168.123.51 command -v tmux' "$FLEET_FIXTURES/ssh.log"
   # the guests' own trust missing: named too
   touch "$FLEET_FIXTURES/nonested-192.168.122.51"
   run "$FLEET" --local doctor
-  [[ "$output" == *$'FAIL  ssh agentvm@192.168.123.51 (agentvm-thinkrepos on thinkcentre) through agentvm-repos: no ssh, or no tmux there\n      agentvm@x: Permission denied (publickey).'* ]]
+  [[ "$output" == *$'FAIL  ssh agentvm@192.168.123.51 (agentvm-zorbas on zorbas) through agentvm-repos: no ssh, or no tmux there\n      agentvm@x: Permission denied (publickey).'* ]]
 }
 
 @test "ssh: guests get accept-new, hosts don't; no -i by default" {
@@ -1086,11 +1086,11 @@ EOF
 }
 
 @test "discovery: reads the hosts at once, in the hosts file's order" {
-  touch "$FLEET_FIXTURES/slow-nixos" "$FLEET_FIXTURES/slow-thinkcentre"
+  touch "$FLEET_FIXTURES/slow-nixos" "$FLEET_FIXTURES/slow-zorbas"
   start=$(date +%s)
   run "$FLEET" ls
   [ $(( $(date +%s) - start )) -lt 4 ]
-  [ "$output" = $'nixos agentvm-repos 192.168.122.51\nthinkcentre agentvm-thinkrepos 192.168.123.51\nbox3 - -' ]
+  [ "$output" = $'nixos agentvm-repos 192.168.122.51\nzorbas agentvm-zorbas 192.168.123.51\nbox3 - -' ]
 }
 
 @test "ssh: AGENTVM_KEY is the guests' identity, in the guests' windows too" {

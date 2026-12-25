@@ -14,8 +14,8 @@ deck window, superseded.
 **Who reads it:** the plan's author, each slice's implementer and reviewers, and the user, who approves the
 decisions table.
 
-**Problem.** Agent sessions run inside microVM guests (`agentvm-repos` on host `nixos`, `thinkrepos` on host
-`thinkcentre`, more later), each under `dtach`, each guest with its own agent-methodology supervisor. The user
+**Problem.** Agent sessions run inside microVM guests (`agentvm-repos` on host `nixos`, `zorbas` on host
+`zorbas`, more later), each under `dtach`, each guest with its own agent-methodology supervisor. The user
 drives both hosts from an Arch laptop on the tailnet, and has no single place to see which agents are running,
 which are stalled or blocked, or to jump into one. The host tmux config is also kept by hand in two copies
 (this repo's `tmux` package and nixed's `programs.tmux`), which have already drifted (the OSC 52 commit is only
@@ -74,7 +74,7 @@ the laptop.
 - `dot-config/tmux/plugins.tmux`: laptop only: `set -g @plugin …` for TPM and the six plugins, their options,
   `run ~/.config/tmux/plugins/tpm/tpm`.
 - `dot-local/bin/fleet`: the tool.
-- `dot-config/fleet/hosts`: one host per line, `nixos` and `thinkcentre`.
+- `dot-config/fleet/hosts`: one host per line, `nixos` and `zorbas`.
 - `tests/fleet.bats` and `tests/fixtures/`: not stowed (outside the package).
 - `README.md`: the Arch setup: `pacman -S tmux jq fzf xclip bats`, clone TPM, stow `tmux`, `tailscale up
   --accept-routes`, the guest-key `~/.ssh/config` stanzas, `fleet doctor`.
@@ -125,7 +125,7 @@ host advertises; on a host, over its own bridge.
 Guest ssh also adds `-o StrictHostKeyChecking=accept-new`, and `-i "$AGENTVM_KEY"` when that is set, else, under
 `--local`, `-i ~/.agentvm/keys/id_ed25519` when it exists (the host's own agentvm key); never `IdentitiesOnly`.
 On the laptop the key comes from `~/.ssh/config`: one stanza per guest subnet (`192.168.122.*` nixos,
-`192.168.123.*` thinkcentre) naming `User agentvm` and a copy of that host's key; `fleet doctor` shows ssh's own
+`192.168.123.*` zorbas) naming `User agentvm` and a copy of that host's key; `fleet doctor` shows ssh's own
 error for a guest it can't reach (Clarification 5). Every ssh to a guest is fleet's own, the guests' windows included,
 so a host needs no `~/.ssh/config` block (deck's own ssh did, Clarification 24).
 
@@ -137,7 +137,7 @@ without that value (resurrect's, or an older fleet's) is killed with any `<sessi
 made and rebuilt, but not by a `fleet` run inside one of them, which would die with it: that one says so and exits 1.
 A session with it is left as it is.
 
-Its windows: `dashboard` first, then a window named for each host of the answer (`nixos`, `thinkcentre`), in its order,
+Its windows: `dashboard` first, then a window named for each host of the answer (`nixos`, `zorbas`), in its order,
 and nothing else (Clarification 33). Each carries `@fleet-target` (its host, how fleet finds it) and `@fleet-guest`
 (its name, on the pane border). Its pane runs `fleet _attach <host> <ip> <via> [pane]`: `ssh -t` to the host's guest
 and the attach script there, which attaches its tmux on the home session `agents` (its workmux dashboard first, as
@@ -286,7 +286,7 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
 2. **dotfiles: `fleet`.** Discovery, layout, sync, hint, doctor, `--local` (4–10, 13's re-adopt, 14, 15),
    `prefix F`, `fleet/hosts`, bats suite. Early output: the user's fleet (above).
 3. **nixed: hosts use dotfiles.** `programs.tmux` replaced by links and Nix plugins (3), guide updates. Needs the user's
-   `nixos-rebuild switch` on both hosts; `~/repos/dotfiles` cloned on `thinkcentre` first.
+   `nixos-rebuild switch` on both hosts; `~/repos/dotfiles` cloned on `zorbas` first.
 
 ## Out of scope, and follow-ups
 
@@ -298,7 +298,7 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
    title itself, which overwrites `pane_title`; the border reads the tmux user option `@fleet-title` instead.
 2. **Hint check string** (decision 10) — `folded`. The bats fixtures have, on `nixos`, two plain live rows (one
    under dtach, one in a person's terminal), one stalled and one blocked, plus a new attachable live row added
-   after `up`; on `thinkcentre` one live row. That gives `nixos 3▶ 2⚠ · thinkcentre 1▶ 0⚠ · ↻1`.
+   after `up`; on `zorbas` one live row. That gives `nixos 3▶ 2⚠ · zorbas 1▶ 0⚠ · ↻1`.
 3. **Restore rebuilds instead of replacing tagged panes** (decision 13) — `folded`. resurrect does not save tmux
    user options, so a restored pane is untagged and decision 8 would leave it alone forever. A global
    `@fleet-booted-<session>` set by `fleet up` lives only as long as the tmux server, so its absence on an
@@ -329,7 +329,7 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
    whose entry is still attachable, so its icon follows `live` instead of keeping the one it was made with.
    Rewritten in decision 7. Superseded by Clarification 10.
 9. **An ended pane closes; a socket has one pane** (decisions 7, 8) — `superseded by 20`. Reported by the user (2026-11-05):
-   two live `impl/machine-3` panes on `agentvm-thinkrepos`, scrolling together, and a `session ended; prefix F
+   two live `impl/machine-3` panes on `agentvm-zorbas`, scrolling together, and a `session ended; prefix F
    syncs` pane that a sync left in place. The first was clarification 7's duplicate: the pane predated
    `@fleet-sock` and the chain hopped twice (a move, then a hand-off), and sync, keyed by entry, never closed the
    old live pane, whose stale `alive` title kept it looking current. Sync now reads a missing `@fleet-sock` from
@@ -448,7 +448,7 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
    the change in agent-methodology's spec (D20). Rewritten in the decisions named, *Layout*, *Hops*, *Hint*, the theme and *Contract
    consumed*; *Sync* is gone.
 21. **Deck on this machine: doctor checks it; a deck-less session is rebuilt once deck is installed** (decisions 6, 13,
-   14) — `folded`; its closed deck window `superseded by 23`. Reported from thinkcentre (2026-11-08): `fleet --local` built the overview alone and `fleet --local
+   14) — `folded`; its closed deck window `superseded by 23`. Reported from zorbas (2026-11-08): `fleet --local` built the overview alone and `fleet --local
    doctor` passed, with agent-deck not installed on the host; nothing said so. Doctor now checks this machine's
    agent-deck (on PATH, `--version` at the pin in `agent-deck-install` of the checkout fleet runs from, its config), and
    `fleet up` says on stderr when there is no deck window. A session built without deck carries `@fleet-nodeck` and is
@@ -600,7 +600,7 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
    Rewritten in decision 16, `README.md` and `fleet help`.
 35. **A `laptop` window: the laptop's own microVM as a host** (decisions 6, 16, 20, 21) — `folded`. The user, 2026-12-21
    (a session in dwm): the outer tmux stays the laptop's own, outside any VM, with the windows dashboard, nixos,
-   thinkcentre and laptop; the laptop's shows its guest's tmux as a host's does, and never boots the VM by itself. This
+   zorbas and laptop; the laptop's shows its guest's tmux as a host's does, and never boots the VM by itself. This
    undoes Clarification 34's "not in the dashboard": the hosts still can't reach that VM, but the laptop's fleet can.
    What decided the shape:
    - **ssh, not `vmssh -c`.** Every agentvm entry point starts a stopped machine first, and runs `smolvm machine exec`

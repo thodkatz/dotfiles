@@ -1,10 +1,10 @@
 #!/usr/bin/env bats
 # repos-pull (scripts/dot-local/bin/repos-pull) against a stub ssh (tests/stub/repos-pull-ssh) that runs the rsync
-# server in a temporary tree standing in for thinkcentre's ~/repos. Run from the repo root: bats tests/
+# server in a temporary tree standing in for zorbas's ~/repos. Run from the repo root: bats tests/
 
 setup() {
   ROOT=$(cd "$BATS_TEST_DIRNAME/.." && pwd)
-  T=$BATS_TEST_TMPDIR S=$BATS_TEST_TMPDIR/repos V=$BATS_TEST_TMPDIR/home/repos-vault/thinkcentre
+  T=$BATS_TEST_TMPDIR S=$BATS_TEST_TMPDIR/repos V=$BATS_TEST_TMPDIR/home/repos-vault/zorbas
   export HOME=$T/home XDG_CACHE_HOME=$T/home/.cache XDG_STATE_HOME=$T/home/.local/state REPOS_PULL_FIXTURE=$S
   export REPOS_PULL_RSH=$ROOT/tests/stub/repos-pull-ssh REPOS_PULL_LOCAL=$S   # the laptop's own ~/repos: the same tree
   mkdir -p "$HOME"
@@ -20,7 +20,7 @@ setup() {
   ln -s /etc/hostname "$S/a/outside.md"
 }
 
-pull() { run "$ROOT/scripts/dot-local/bin/repos-pull" once thinkcentre; [ "$status" -eq 0 ]; }
+pull() { run "$ROOT/scripts/dot-local/bin/repos-pull" once zorbas; [ "$status" -eq 0 ]; }
 tree() { (cd "$V" && find . -mindepth 1 -not -path './.obsidian*' | LC_ALL=C sort); }
 
 @test "a pass: md and txt only, the worktrees under worktrees/, no dot folders, node_modules or venvs" {
@@ -82,7 +82,7 @@ tree() { (cd "$V" && find . -mindepth 1 -not -path './.obsidian*' | LC_ALL=C sor
 }
 
 @test "an unknown command, host or none: usage, exit 2, and no pass" {
-  for args in sync "once vps" "once thinkcentre vps" loop "loop vps"; do
+  for args in sync "once vps" "once zorbas vps" loop "loop vps"; do
     run "$ROOT/scripts/dot-local/bin/repos-pull" $args
     [ "$status" -eq 2 ] && [[ $output == usage:* ]]
   done
@@ -94,15 +94,15 @@ tree() { (cd "$V" && find . -mindepth 1 -not -path './.obsidian*' | LC_ALL=C sor
   printf '#!/bin/sh\necho "$*" >> "%s/hosts"\nexec "%s" "$@"\n' "$T" "$rsh" > "$T/bin/ssh"; chmod +x "$T/bin/ssh"
   REPOS_PULL_RSH=$T/bin/ssh run "$ROOT/scripts/dot-local/bin/repos-pull" once
   [ "$status" -eq 0 ]
-  for h in thinkcentre nixos laptop; do [ -f "$HOME/repos-vault/$h/repos/a/AGENTS.md" ]; done
-  [ -d "$HOME/.cache/repos-pull/thinkcentre/a" ] && [ -d "$HOME/.cache/repos-pull/nixos/a" ]
+  for h in zorbas nixos laptop; do [ -f "$HOME/repos-vault/$h/repos/a/AGENTS.md" ]; done
+  [ -d "$HOME/.cache/repos-pull/zorbas/a" ] && [ -d "$HOME/.cache/repos-pull/nixos/a" ]
   grep -q '100.64.0.7 rsync' "$T/hosts" && grep -q '100.64.0.5 rsync' "$T/hosts"
 }
 
 @test "the loop: says once that passes fail, and once that they work again" {
   mkdir -p "$T/bin"; printf '#!/bin/sh\n[ -e "%s/up" ] || exit 255\nexec "%s" "$@"\n' "$T" "$REPOS_PULL_RSH" > "$T/bin/ssh"
   chmod +x "$T/bin/ssh"
-  REPOS_PULL_RSH=$T/bin/ssh REPOS_PULL_INTERVAL=0.2 "$ROOT/scripts/dot-local/bin/repos-pull" loop thinkcentre > "$T/log" 2>&1 &
+  REPOS_PULL_RSH=$T/bin/ssh REPOS_PULL_INTERVAL=0.2 "$ROOT/scripts/dot-local/bin/repos-pull" loop zorbas > "$T/log" 2>&1 &
   pid=$!
   sleep 1.5; touch "$T/up"; sleep 1.5; kill "$pid"
   [ "$(grep -c 'a pass failed' "$T/log")" -eq 1 ]
@@ -114,7 +114,7 @@ tree() { (cd "$V" && find . -mindepth 1 -not -path './.obsidian*' | LC_ALL=C sor
   mkdir -p "$T/bin"
   printf '#!/bin/sh\ncase "$*" in *100.64.0.5*) exit 255 ;; esac\nexec "%s" "$@"\n' "$REPOS_PULL_RSH" > "$T/bin/ssh"
   chmod +x "$T/bin/ssh"
-  REPOS_PULL_RSH=$T/bin/ssh run "$ROOT/scripts/dot-local/bin/repos-pull" once nixos thinkcentre
+  REPOS_PULL_RSH=$T/bin/ssh run "$ROOT/scripts/dot-local/bin/repos-pull" once nixos zorbas
   [ "$status" -eq 1 ] && [[ $output == *"nixos: the pass failed"* ]]
   [ -f "$V/repos/a/AGENTS.md" ]
 }
@@ -134,9 +134,9 @@ tree() { (cd "$V" && find . -mindepth 1 -not -path './.obsidian*' | LC_ALL=C sor
 @test "a pass waits for the host's lock" {
   pull
   mkdir -p "$HOME/.cache/repos-pull"
-  exec 9>"$HOME/.cache/repos-pull/thinkcentre.lock"; flock 9
+  exec 9>"$HOME/.cache/repos-pull/zorbas.lock"; flock 9
   echo more >> "$S/a/AGENTS.md"
-  "$ROOT/scripts/dot-local/bin/repos-pull" once thinkcentre & pid=$!
+  "$ROOT/scripts/dot-local/bin/repos-pull" once zorbas & pid=$!
   sleep 1
   ! grep -q more "$V/repos/a/AGENTS.md"
   flock -u 9; wait "$pid"
@@ -151,7 +151,7 @@ tree() { (cd "$V" && find . -mindepth 1 -not -path './.obsidian*' | LC_ALL=C sor
 
 # The loop in the background, its log in $T/log; stopped by teardown.
 # In a process group of its own, so teardown ends its rsyncs and ssh too.
-loop() { setsid "$ROOT/scripts/dot-local/bin/repos-pull" loop thinkcentre > "$T/log" 2>&1 & echo $! > "$T/pid"; }
+loop() { setsid "$ROOT/scripts/dot-local/bin/repos-pull" loop zorbas > "$T/log" 2>&1 & echo $! > "$T/pid"; }
 teardown() { [ ! -f "$T/pid" ] || kill -- "-$(cat "$T/pid")" 2>/dev/null || true; }
 # Waits up to $2 s for the vault's repos/a/AGENTS.md to hold $1.
 pulled() { for _ in $(seq "$(awk "BEGIN { print int(${2:-3} * 10) }")"); do grep -q "$1" "$V/repos/a/AGENTS.md" 2>/dev/null && return; sleep 0.1; done; return 1; }
@@ -257,13 +257,13 @@ pulled() { for _ in $(seq "$(awk "BEGIN { print int(${2:-3} * 10) }")"); do grep
 }
 
 # The user's notes: written in the vault, sent to the host. The host's files stay read-only.
-once() { run "$ROOT/scripts/dot-local/bin/repos-pull" once thinkcentre; }
+once() { run "$ROOT/scripts/dot-local/bin/repos-pull" once zorbas; }
 # pushes: how many pushes the host got so far (a pull is rsync --server --sender).
 pushes() { grep '^rsync --server ' "$S.log" | grep -vc -- '--sender' || true; }
 # fingerprint: the vault's and the host's files, contents and mtimes.
 fingerprint() { (cd "$T" && find repos home/repos-vault -type f -printf '%p %s %T@ %m\n' | LC_ALL=C sort | md5sum); }
 note() { mkdir -p "$(dirname "$V/repos/$1")"; printf '%s\n' "$2" > "$V/repos/$1"; }
-owns() { tr '\0' '\n' < "$XDG_STATE_HOME/repos-pull/thinkcentre/own" | grep -qxF "$1"; }
+owns() { tr '\0' '\n' < "$XDG_STATE_HOME/repos-pull/zorbas/own" | grep -qxF "$1"; }
 
 @test "a note made in the vault goes to the host and stays writable; the next pass changes nothing" {
   pull
@@ -467,8 +467,8 @@ owns() { tr '\0' '\n' < "$XDG_STATE_HOME/repos-pull/thinkcentre/own" | grep -qxF
   n=$(pushes)
   pull
   [ "$(pushes)" = "$n" ] && grep -q more "$V/repos/a/AGENTS.md"
-  [ -f "$XDG_STATE_HOME/repos-pull/thinkcentre/base/a/notes.txt" ]
-  [ -f "$XDG_STATE_HOME/repos-pull/thinkcentre/base/a/.claude/worktrees/w1/docs/plan.md" ]
+  [ -f "$XDG_STATE_HOME/repos-pull/zorbas/base/a/notes.txt" ]
+  [ -f "$XDG_STATE_HOME/repos-pull/zorbas/base/a/.claude/worktrees/w1/docs/plan.md" ]
 }
 
 @test "laptop: a note in its folder is written to its own ~/repos" {
@@ -520,8 +520,8 @@ owns() { tr '\0' '\n' < "$XDG_STATE_HOME/repos-pull/thinkcentre/own" | grep -qxF
   mkdir -p "$S/a/.claude/worktrees/w3/.git/objects/ab"
   echo 'ref: refs/heads/x' > "$S/a/.claude/worktrees/w3/.git/HEAD"; echo o > "$S/a/.claude/worktrees/w3/.git/objects/ab/o.md"
   pull
-  [ -f "$HOME/.cache/repos-pull/thinkcentre/a/.claude/worktrees/w3/.git/HEAD" ]
-  [ ! -e "$HOME/.cache/repos-pull/thinkcentre/a/.claude/worktrees/w3/.git/objects" ]
+  [ -f "$HOME/.cache/repos-pull/zorbas/a/.claude/worktrees/w3/.git/HEAD" ]
+  [ ! -e "$HOME/.cache/repos-pull/zorbas/a/.claude/worktrees/w3/.git/objects" ]
   mkdir -p "$V/worktrees/a/w3"; echo n > "$V/worktrees/a/w3/n.md"
   pull
   [ "$(cat "$S/a/.claude/worktrees/w3/n.md")" = n ] && [ ! -e "$V/orphans" ]
@@ -546,4 +546,20 @@ owns() { tr '\0' '\n' < "$XDG_STATE_HOME/repos-pull/thinkcentre/own" | grep -qxF
   rm "$S.nowrite"; rm -rf "$S/a/.claude/worktrees/w5"
   once
   [ "$status" -eq 0 ] && [ "$(cat "$V/orphans/a/w5/new.md")" = wn ] && ! owns a/.claude/worktrees/w5/new.md
+}
+
+@test "a host renamed: its vault, state and cache folders moved, its notes stay the user's and nothing is sent again" {
+  export REPOS_PULL_VAULT=$HOME/repos-vault
+  "$ROOT/scripts/dot-local/bin/repos-pull" once nixos; V=$REPOS_PULL_VAULT/nixos   # its old name, here
+  note a/plan.md mine; "$ROOT/scripts/dot-local/bin/repos-pull" once nixos
+  [ "$(cat "$S/a/plan.md")" = mine ]
+  note a/late.md unsent                               # written while the service was stopped for the move
+  for d in "$REPOS_PULL_VAULT" "$XDG_STATE_HOME/repos-pull" "$XDG_CACHE_HOME/repos-pull"; do mv "$d/nixos" "$d/zorbas"; done
+  V=$REPOS_PULL_VAULT/zorbas n=$(pushes)
+  pull
+  [ "$(cat "$S/a/late.md")" = unsent ] && [ "$(pushes)" = $((n + 1)) ] && owns a/plan.md && owns a/late.md
+  before=$(fingerprint); pull
+  [ "$(fingerprint)" = "$before" ] && [ "$(pushes)" = $((n + 1)) ]
+  [ -z "$(find "$S" "$V" -name '*laptop-conflict*')" ] && [ ! -e "$V/orphans" ]
+  note a/plan.md edited; pull; [ "$(cat "$S/a/plan.md")" = edited ]
 }

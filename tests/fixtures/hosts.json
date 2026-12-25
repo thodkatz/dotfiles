@@ -9,7 +9,7 @@
     {"worktree": "everse", "project": "everse", "status": "-", "title": "✳ native tools", "pane_id": "%2", "agent_kind": "claude", "session": "agents-everse"},
     {"worktree": "workspace", "project": null, "status": "-", "title": "scratch", "pane_id": "%3", "agent_kind": "codex", "session": "agents"}
    ]},
-  {"host": "thinkcentre", "guest": "agentvm-thinkrepos", "ip": "192.168.123.51", "local": false, "ok": true, "out": null, "veto": null,
+  {"host": "zorbas", "guest": "agentvm-zorbas", "ip": "192.168.123.51", "local": false, "ok": true, "out": null, "veto": null,
    "free_mib": 5222, "psi_some60": 0.01, "psi_full60": 0, "load_per_cpu": 0.61,
    "sessions": [
     {"worktree": "ethaae/auditor-ux", "project": "ethaae", "status": "working", "title": "✳ ΕΘΑΑΕ auditor dashboard", "pane_id": "%4", "agent_kind": "claude", "session": "agents-ethaae"},
