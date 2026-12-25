@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # repos-pull: keeps ~/repos-vault, one Obsidian vault of the markdown and text files under the hosts' ~/repos, about
-# a second behind, a folder per host (thinkcentre, nixos, and the laptop itself, from its own ~/repos), and sends
+# a second behind, a folder per host (thinkcentre, nixos, boubis, and the laptop itself, from its own ~/repos), and sends
 # back the notes written in it:
 #   <host>/repos/<repo>/…             each checkout
 #   <host>/worktrees/<repo>/<name>/…  the agents' worktrees (<repo>/.claude/worktrees there: Obsidian hides dot
@@ -33,7 +33,7 @@ shopt -s nullglob
 
 # The hosts, by tailnet address (selfhosted's AGENTS.md, docs/guides/architecture-and-recovery.md); laptop is this
 # machine: its ~/repos ($REPOS_PULL_LOCAL) is read and written directly, and watched by `repos-pull watch-local`.
-declare -A addr=([thinkcentre]=100.64.0.7 [nixos]=100.64.0.5 [laptop]=local)
+declare -A addr=([thinkcentre]=100.64.0.7 [nixos]=100.64.0.5 [boubis]=100.64.0.8 [laptop]=local)
 local_root=${REPOS_PULL_LOCAL:-$HOME/repos}
 key=${REPOS_PULL_KEY:-$HOME/.ssh/repos-pull}
 state=${XDG_STATE_HOME:-$HOME/.local/state}/repos-pull
