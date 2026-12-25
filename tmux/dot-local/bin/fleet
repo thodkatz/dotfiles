@@ -379,12 +379,14 @@ window_of() {
 client_key() { local k; k="$(local_host)-$(default_session)"; printf '%s\n' "${k//[^A-Za-z0-9_-]/_}"; }
 
 # ensure_window <host> <ip> <via> [pane]: the window `<host>` in this fleet's session, attaching that host's guest, made
-# when missing (its first attach on that pane, when named)
+# when missing (its first attach on that pane, when named): at the end, but before the laptop's own, which stays last
 ensure_window() {
-  local host=$1 ip=$2 via=$3 pane=${4:-} s p
+  local host=$1 ip=$2 via=$3 pane=${4:-} s p last at
   [ -z "$(window_of "$host")" ] || return 0
   s=$(default_session)
-  p=$(tmx new-window -d -a -t "=$s:{end}" -n "$host" -P -F '#{pane_id}' "$(self_cmd _attach "$host" "$ip" "$via" ${pane:+"$pane"})") || return 1
+  last=$(window_of laptop)
+  if [ -n "$last" ]; then at=(-b -t "$last"); else at=(-a -t "=$s:{end}"); fi
+  p=$(tmx new-window -d "${at[@]}" -n "$host" -P -F '#{pane_id}' "$(self_cmd _attach "$host" "$ip" "$via" ${pane:+"$pane"})") || return 1
   tmx set -w -t "$p" @fleet-target "$host"
   tmx set -w -t "$p" @fleet-guest "$host"
 }
