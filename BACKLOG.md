@@ -8,6 +8,10 @@ and why it waits. The PR that fixes an item deletes its line.
 Due soon: what someone said to do next, and what waits on the user. Keep it short.
 
 <!-- - <item> — from <investigation / review / handoff>; <waits on the user: what> | <due: why soon>. -->
+- fleet's `laptop` window and `ctrl-n` (`docs/fleet-design.md`, D21 and D22), checked live from the laptop: `fleet
+  doctor`'s `laptop:` or `agentvm@localhost` line; with the VM off, the window says so and Enter starts it; `ctrl-n` with
+  `auto` and with `laptop` lands on the new session. Delete this once it works — from the session that built them
+  (2026-12-21); waits on the user, who had the steps then and hasn't reported back to it.
 - Claude Code's status line after PR #14, now that agent-methodology#177 (the hook that runs the renderer) has
   merged. A session: check `claude/dot-config/agent-methodology/statusline-render` against the hook as merged
   (`AGENT_STATUSLINE_RENDER`, the path `~/.config/agent-methodology/statusline-render`, `AGENT_SL_PLAIN`, `AGENT_SL_CTX`,
