@@ -94,8 +94,8 @@ tree() { (cd "$V" && find . -mindepth 1 -not -path './.obsidian*' | LC_ALL=C sor
   printf '#!/bin/sh\necho "$*" >> "%s/hosts"\nexec "%s" "$@"\n' "$T" "$rsh" > "$T/bin/ssh"; chmod +x "$T/bin/ssh"
   REPOS_PULL_RSH=$T/bin/ssh run "$ROOT/scripts/dot-local/bin/repos-pull" once
   [ "$status" -eq 0 ]
-  for h in zorbas nixos laptop; do [ -f "$HOME/repos-vault/$h/repos/a/AGENTS.md" ]; done
-  [ -d "$HOME/.cache/repos-pull/zorbas/a" ] && [ -d "$HOME/.cache/repos-pull/nixos/a" ]
+  for h in zorbas daisy laptop; do [ -f "$HOME/repos-vault/$h/repos/a/AGENTS.md" ]; done
+  [ -d "$HOME/.cache/repos-pull/zorbas/a" ] && [ -d "$HOME/.cache/repos-pull/daisy/a" ]
   grep -q '100.64.0.7 rsync' "$T/hosts" && grep -q '100.64.0.5 rsync' "$T/hosts"
 }
 
@@ -114,8 +114,8 @@ tree() { (cd "$V" && find . -mindepth 1 -not -path './.obsidian*' | LC_ALL=C sor
   mkdir -p "$T/bin"
   printf '#!/bin/sh\ncase "$*" in *100.64.0.5*) exit 255 ;; esac\nexec "%s" "$@"\n' "$REPOS_PULL_RSH" > "$T/bin/ssh"
   chmod +x "$T/bin/ssh"
-  REPOS_PULL_RSH=$T/bin/ssh run "$ROOT/scripts/dot-local/bin/repos-pull" once nixos zorbas
-  [ "$status" -eq 1 ] && [[ $output == *"nixos: the pass failed"* ]]
+  REPOS_PULL_RSH=$T/bin/ssh run "$ROOT/scripts/dot-local/bin/repos-pull" once daisy zorbas
+  [ "$status" -eq 1 ] && [[ $output == *"daisy: the pass failed"* ]]
   [ -f "$V/repos/a/AGENTS.md" ]
 }
 
@@ -550,11 +550,11 @@ owns() { tr '\0' '\n' < "$XDG_STATE_HOME/repos-pull/zorbas/own" | grep -qxF "$1"
 
 @test "a host renamed: its vault, state and cache folders moved, its notes stay the user's and nothing is sent again" {
   export REPOS_PULL_VAULT=$HOME/repos-vault
-  "$ROOT/scripts/dot-local/bin/repos-pull" once nixos; V=$REPOS_PULL_VAULT/nixos   # its old name, here
-  note a/plan.md mine; "$ROOT/scripts/dot-local/bin/repos-pull" once nixos
+  "$ROOT/scripts/dot-local/bin/repos-pull" once daisy; V=$REPOS_PULL_VAULT/daisy   # its old name, here
+  note a/plan.md mine; "$ROOT/scripts/dot-local/bin/repos-pull" once daisy
   [ "$(cat "$S/a/plan.md")" = mine ]
   note a/late.md unsent                               # written while the service was stopped for the move
-  for d in "$REPOS_PULL_VAULT" "$XDG_STATE_HOME/repos-pull" "$XDG_CACHE_HOME/repos-pull"; do mv "$d/nixos" "$d/zorbas"; done
+  for d in "$REPOS_PULL_VAULT" "$XDG_STATE_HOME/repos-pull" "$XDG_CACHE_HOME/repos-pull"; do mv "$d/daisy" "$d/zorbas"; done
   V=$REPOS_PULL_VAULT/zorbas n=$(pushes)
   pull
   [ "$(cat "$S/a/late.md")" = unsent ] && [ "$(pushes)" = $((n + 1)) ] && owns a/plan.md && owns a/late.md

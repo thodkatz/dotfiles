@@ -14,7 +14,7 @@ deck window, superseded.
 **Who reads it:** the plan's author, each slice's implementer and reviewers, and the user, who approves the
 decisions table.
 
-**Problem.** Agent sessions run inside microVM guests (`agentvm-repos` on host `nixos`, `zorbas` on host
+**Problem.** Agent sessions run inside microVM guests (`agentvm-daisy` on host `daisy`, `zorbas` on host
 `zorbas`, more later), each under `dtach`, each guest with its own agent-methodology supervisor. The user
 drives both hosts from an Arch laptop on the tailnet, and has no single place to see which agents are running,
 which are stalled or blocked, or to jump into one. The host tmux config is also kept by hand in two copies
@@ -34,9 +34,9 @@ generates a `plugins.tmux` that loads the plugins from `pkgs.tmuxPlugins`.
 
 | # | Decision | Section | Acceptance check |
 |---|---|---|---|
-| 1 | One tmux config, `tmux/dot-config/tmux/tmux.conf`, shared by the laptop and the hosts; plugins are loaded from a separate per-platform `plugins.tmux` it sources, so `tmux.conf` names neither TPM nor a Nix path | *Where things live* | `grep -nE 'tpm\|/nix/store' tmux/dot-config/tmux/tmux.conf` prints nothing; `tmux -L t -f tmux/dot-config/tmux/tmux.conf start-server \; show -g @sessionx-bind` works on the laptop and on `nixos` after slice 3 |
+| 1 | One tmux config, `tmux/dot-config/tmux/tmux.conf`, shared by the laptop and the hosts; plugins are loaded from a separate per-platform `plugins.tmux` it sources, so `tmux.conf` names neither TPM nor a Nix path | *Where things live* | `grep -nE 'tpm\|/nix/store' tmux/dot-config/tmux/tmux.conf` prints nothing; `tmux -L t -f tmux/dot-config/tmux/tmux.conf start-server \; show -g @sessionx-bind` works on the laptop and on `daisy` after slice 3 |
 | 2 | The laptop gets plugins through TPM, from `tmux/dot-config/tmux/plugins.tmux`: tmux-sessionx, extrakto, tmux-yank, tmux-resurrect, tmux-continuum | *Plugins, keys, theme* | On the laptop after stow + `prefix I`: `tmux list-keys \| grep -E 'sessionx\|extrakto'` shows both bindings, and `tmux show -g @continuum-save-interval` prints `15` |
-| 3 | nixed drops `programs.tmux` (it writes its own `tmux.conf`, which would clash with the link): `tmux`, `jq`, `fzf` go in `home.packages`; `tmux.conf` and `fleet` are `mkOutOfStoreSymlink`s into `~/repos/dotfiles`; `plugins.tmux` is generated with one `run-shell` per plugin from `pkgs.tmuxPlugins` | *Where things live* | In the VM: `grep -n 'programs.tmux' modules/home.nix` prints nothing. On `nixos` after switch: `readlink ~/.config/tmux/tmux.conf` points into `~/repos/dotfiles`; `grep -c '^run-shell' ~/.config/tmux/plugins.tmux` prints `6`; `tmux list-keys \| grep -E 'sessionx\|extrakto'` shows both |
+| 3 | nixed drops `programs.tmux` (it writes its own `tmux.conf`, which would clash with the link): `tmux`, `jq`, `fzf` go in `home.packages`; `tmux.conf` and `fleet` are `mkOutOfStoreSymlink`s into `~/repos/dotfiles`; `plugins.tmux` is generated with one `run-shell` per plugin from `pkgs.tmuxPlugins` | *Where things live* | In the VM: `grep -n 'programs.tmux' modules/home.nix` prints nothing. On `daisy` after switch: `readlink ~/.config/tmux/tmux.conf` points into `~/repos/dotfiles`; `grep -c '^run-shell' ~/.config/tmux/plugins.tmux` prints `6`; `tmux list-keys \| grep -E 'sessionx\|extrakto'` shows both |
 | 4 | `fleet` discovers hosts from `~/.config/fleet/hosts` and each host's guests from `ssh theo@<host> cat /etc/agentvm/projects.json`; `--local` reads this machine's file and no hosts list. Since layout F these are the guests asked (D15); the windows come from the answer | *Discovery* | bats: with a stub `ssh` serving two hosts' `projects.json`, `fleet ls` prints one line per guest with its host; with `--local` and `AGENTVM_PROJECTS=<fixture>`, only that file's guests |
 | 5 | The sessions are one guest's `methodology hosts --json`, which gathers every host's `workmux status` (Clarification 31; before, each guest's own tmux alone, Clarification 28) | *Discovery* | bats: `"dashboard: every host, an unreachable one said so, then each project's agents with their host"` |
 | 6 | Session `fleet` (`fleet-<host>` under `--local`): `dashboard`, then a window `<host>` per host (the laptop's own microVM last, D21), and nothing else: no session per project (Clarification 33; Clarification 31's `<fleet>/<project>` sessions are gone) | *Layout* | bats: `"up: a dashboard and a window per host; no session per project (Clarification 33)"` |
@@ -46,7 +46,7 @@ generates a `plugins.tmux` that loads the plugins from `pkgs.tmuxPlugins`.
 | 10 | No hint: the status bar's right side is the date (Clarification 28) | — | bats: `"fleet sync, status and hint are unknown"` |
 | 11 | Keys (prefix `C-a`, `C-a C-a` sends it, so the guest's tmux keeps `C-b`; nothing else rebound): `f` sessionx, `Tab` extrakto, `y` in copy mode tmux-yank; fleet binds none (a guest's window attaches; the guest's `C-b d` detaches) (Clarification 22) | *Plugins, keys, theme* | `tmux show -g prefix` prints `prefix C-a`; `tmux list-keys -T prefix` shows `C-a` as `send-prefix`, `f`, `Tab` bound as stated and `h j k l r c " %` unchanged |
 | 12 | Theme: gruvbox, written in `tmux.conf` (no theme plugin); `pane-border-status top` naming a guest's window (`@fleet-guest`), else the pane's command and directory; the focused pane's border is blue. The guests' own tmux takes `guest.conf`, the same palette (Clarification 30) | *Plugins, keys, theme* | Early output (below); bats: `"guest.conf: loads clean on tmux's own keys, the mouse on, windows from 0, the tabs ending in workmux's anchor"` |
-| 13 | resurrect leaves `ssh` out of restored processes (its default) and continuum auto-restores on the laptop only; `fleet` rebuilds a fleet session it finds without its server-lifetime marker `@fleet-booted-<session>` (a restore into a new server), and leaves one with the marker alone (Clarification 3) | *Plugins, keys, theme* | bats: with the marker unset, `fleet up` rebuilds the session (an older layout's project sessions gone) to the fresh layout and sets it; with it set, a window made by hand survives `fleet up`; `"up: an older fleet's session isn't rebuilt from inside it, or one of its projects', which would end the pane fleet runs in"`; `tmux show -g @continuum-restore` is `on` on the laptop and not `on` on `nixos` |
+| 13 | resurrect leaves `ssh` out of restored processes (its default) and continuum auto-restores on the laptop only; `fleet` rebuilds a fleet session it finds without its server-lifetime marker `@fleet-booted-<session>` (a restore into a new server), and leaves one with the marker alone (Clarification 3) | *Plugins, keys, theme* | bats: with the marker unset, `fleet up` rebuilds the session (an older layout's project sessions gone) to the fresh layout and sets it; with it set, a window made by hand survives `fleet up`; `"up: an older fleet's session isn't rebuilt from inside it, or one of its projects', which would end the pane fleet runs in"`; `tmux show -g @continuum-restore` is `on` on the laptop and not `on` on `daisy` |
 | 14 | `fleet doctor` checks each prerequisite (`tmux`, `jq`, `ssh`, fzf with its `every` event; ssh to each host, the tailnet route to each guest, ssh to each guest and `tmux` there) and names the one that fails, with ssh's own reason | *Discovery* | bats: `"doctor: names the guest whose ssh fails, with ssh's own reason, and one without tmux; exits 1 (D14)"`, `"doctor: all good exits 0 (D14)"`, `"doctor: fzf missing, or one without every(N), is named: …"` |
 | 15 | A guest is asked `methodology hosts --json` (its own workmux's agents, when it has no host status file) and, by `claudes`, `--pick` and `methodology next`: the one that answered last first, then each of discovery's in turn (Clarification 31) | *Discovery* | bats: `"sync: the asker down, the next guest answers; the one that answered is asked first next time"`, `"sync: no guest answers: the session and its dashboard, which says so, and no other window"` |
 | 16 | `claudes` on the laptop (`fleet claudes`): the pick in a guest, the start in the chosen guest's `/workspace/<repo>` under `AGENT_PLACED_FROM`, and this terminal switched to its host's window, the guest's tmux there on the pane `@@pane` names (as the dashboard's Enter, D20); `--unattended` shows nothing (Clarifications 31, 33). `--host laptop`: no pick, the laptop's own microVM through agentvm's `vmssh`, the guest's `claudes` in the cwd's folder under `/workspace`, in this terminal (Clarification 34) | *claudes* | bats: the `"claudes: …"` tests; `--host laptop` live: from the laptop, in a repo |
@@ -74,7 +74,7 @@ the laptop.
 - `dot-config/tmux/plugins.tmux`: laptop only: `set -g @plugin …` for TPM and the six plugins, their options,
   `run ~/.config/tmux/plugins/tpm/tpm`.
 - `dot-local/bin/fleet`: the tool.
-- `dot-config/fleet/hosts`: one host per line, `nixos` and `zorbas`.
+- `dot-config/fleet/hosts`: one host per line, `daisy` and `zorbas`.
 - `tests/fleet.bats` and `tests/fixtures/`: not stowed (outside the package).
 - `README.md`: the Arch setup: `pacman -S tmux jq fzf xclip bats`, clone TPM, stow `tmux`, `tailscale up
   --accept-routes`, the guest-key `~/.ssh/config` stanzas, `fleet doctor`.
@@ -124,7 +124,7 @@ host advertises; on a host, over its own bridge.
 
 Guest ssh also adds `-o StrictHostKeyChecking=accept-new`, and `-i "$AGENTVM_KEY"` when that is set, else, under
 `--local`, `-i ~/.agentvm/keys/id_ed25519` when it exists (the host's own agentvm key); never `IdentitiesOnly`.
-On the laptop the key comes from `~/.ssh/config`: one stanza per guest subnet (`192.168.122.*` nixos,
+On the laptop the key comes from `~/.ssh/config`: one stanza per guest subnet (`192.168.122.*` daisy,
 `192.168.123.*` zorbas) naming `User agentvm` and a copy of that host's key; `fleet doctor` shows ssh's own
 error for a guest it can't reach (Clarification 5). Every ssh to a guest is fleet's own, the guests' windows included,
 so a host needs no `~/.ssh/config` block (deck's own ssh did, Clarification 24).
@@ -137,13 +137,13 @@ without that value (resurrect's, or an older fleet's) is killed with any `<sessi
 made and rebuilt, but not by a `fleet` run inside one of them, which would die with it: that one says so and exits 1.
 A session with it is left as it is.
 
-Its windows: `dashboard` first, then a window named for each host of the answer (`nixos`, `zorbas`), in its order,
+Its windows: `dashboard` first, then a window named for each host of the answer (`daisy`, `zorbas`), in its order,
 and nothing else (Clarification 33). Each carries `@fleet-target` (its host, how fleet finds it) and `@fleet-guest`
 (its name, on the pane border). Its pane runs `fleet _attach <host> <ip> <via> [pane]`: `ssh -t` to the host's guest
 and the attach script there, which attaches its tmux on the home session `agents` (its workmux dashboard first, as
 layout E made it), or on the pane named, in whichever session it is. The attach tags its client: server option
 `@fleet-client-<key>` = `<client_name> <client_pid>`, `<key>` this machine and fleet session (`laptop-fleet`,
-`nixos-fleet-nixos`), which the dashboard's pick switches (*Dashboard*). There `C-b` is the guest's tmux, whose
+`daisy-fleet-daisy`), which the dashboard's pick switches (*Dashboard*). There `C-b` is the guest's tmux, whose
 sessions (`agents` and `agents-<project>`, agent-methodology#285) `C-b s` and `C-b w` move between. When the attach ends
 (a detach, a dropped link, a host down) the pane says so and attaches again at Enter or in 15 s. The dashboard asks
 again every `FLEET_REFRESH` s and at `ctrl-r` (*Dashboard*), lists the answer, and adds any window it lacks (D8): it
@@ -276,7 +276,7 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
   agent of each host picked on the dashboard lands on it, and `fleet --local`'s does the same on a host (D20);
   `fleet --local doctor` on each host reaches every other host's guest.
 - **nixed (slice 3):** its *Setup* check in the VM; on the host, `nixos-rebuild build`, then after the user's
-  switch, decision 3's check and `fleet --local` on `nixos`.
+  switch, decision 3's check and `fleet --local` on `daisy`.
 
 ## Slices
 
@@ -296,9 +296,9 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
 
 1. **Pane title is `@fleet-title`, not `pane_title`** (decision 7) — `superseded by 20`. An agent CLI sets the terminal
    title itself, which overwrites `pane_title`; the border reads the tmux user option `@fleet-title` instead.
-2. **Hint check string** (decision 10) — `folded`. The bats fixtures have, on `nixos`, two plain live rows (one
+2. **Hint check string** (decision 10) — `folded`. The bats fixtures have, on `daisy`, two plain live rows (one
    under dtach, one in a person's terminal), one stalled and one blocked, plus a new attachable live row added
-   after `up`; on `zorbas` one live row. That gives `nixos 3▶ 2⚠ · zorbas 1▶ 0⚠ · ↻1`.
+   after `up`; on `zorbas` one live row. That gives `daisy 3▶ 2⚠ · zorbas 1▶ 0⚠ · ↻1`.
 3. **Restore rebuilds instead of replacing tagged panes** (decision 13) — `folded`. resurrect does not save tmux
    user options, so a restored pane is untagged and decision 8 would leave it alone forever. A global
    `@fleet-booted-<session>` set by `fleet up` lives only as long as the tmux server, so its absence on an
@@ -368,7 +368,7 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
    (tmux colours them, any font), so the emoji above lasted one day. Rewritten in decisions 6, 7, 8, 12, *Layout*, *Sync*
    and *Plugins, keys, theme*.
 12. **Discover skips the forge** (decision 5) — `folded`. Reported by the user (2026-11-05): prefix F was slow.
-   `status.sh --json` spent most of its time on forge calls one after another (13 s in all on agentvm-repos);
+   `status.sh --json` spent most of its time on forge calls one after another (13 s in all on agentvm-daisy);
    agent-methodology #72 runs them at once and adds `--no-forge`, which discover now passes (the user: "let's do
    both"; a cache was rejected, it would show stale data). An older `status.sh` reads only its first argument, so
    `--json` stays first. Rewritten in decision 5 and *Discovery*.
@@ -461,15 +461,15 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
    `C-b`, so reaching the attached session took `C-b C-b` (agent-methodology's deck trial, `session-2-notes.md`), and
    agent-methodology's layout C had drawn the laptop's outer tmux with `C-a`. The outer prefix is now `C-a`, with `C-a
    C-a` sending it; the guests keep tmux's default. Rewritten in decision 11 and `README.md`'s tmux section.
-23. **A closed deck window comes back with the next `fleet`** (decision 13) — `folded`. Reported from nixos
+23. **A closed deck window comes back with the next `fleet`** (decision 13) — `folded`. Reported from daisy
    (2026-11-10): `fleet --local` showed only the overview. `q` in deck's list quits the TUI, which closes its window,
    and Clarification 21 had left a closed one closed, so only a session rebuilt by hand got it back. Rebuilding the
    session would wipe the user's windows, but nothing needs rebuilding: `fleet` adds the deck window alone, first,
    when deck is on PATH and no window carries `@fleet-deck`. Rewritten in decision 13, *Layout* and `README.md`.
 24. **Deck's own ssh: doctor checks it; a host's `~/.ssh/config` names the agentvm key** (decision 14) — `folded`.
-   Reported from nixos (2026-11-10): the deck window showed the `repos` guest `unreachable`, `auth failed`, while the
+   Reported from daisy (2026-11-10): the deck window showed the `repos` guest `unreachable`, `auth failed`, while the
    overview and `fleet --local doctor` were fine. fleet's guest ssh adds `-i ~/.agentvm/keys/id_ed25519` under
-   `--local`; agent-deck runs plain ssh and has no key setting, and nixos's `~/.ssh/config` named no key for
+   `--local`; agent-deck runs plain ssh and has no key setting, and daisy's `~/.ssh/config` named no key for
    `192.168.122.*`, so its ssh offered theo's own key, which the guest refuses. Doctor now also tries each guest
    reachable at all with fleet's `SSH_OPTS` alone, when a deck window is wanted, and names the `IdentityFile` to add;
    `README.md`'s host setup gives the block. Rewritten in decision 14, *Discovery* and `README.md`. dotfiles PR #10.
@@ -511,12 +511,12 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
    at each attach, so a host down at the start gets a window that attaches once it answers. Rewritten in the decisions
    above, *Discovery*, *Layout*, *Hint*, *Contract consumed*, *Testing*, `README.md` and `AGENTS.md`.
 29. **One guest, one tmux; a dashboard window** (decisions 6, 7) — `folded`. The user, 2026-11-22, on `fleet --local`
-   on nixos: "why we have nested tmux we should have one right? also can we have a window that will be only the
+   on daisy: "why we have nested tmux we should have one right? also can we have a window that will be only the
    workmux dashboard? and when i click to one of the sessions there to be redirected?" With one guest (a host's
    `--local`, or `fleet attach <guest>`), fleet attaches the guest's tmux from the terminal, with no session of its
    own; several guests (the laptop's two, two servers on two machines) keep a window per guest, which nests by
    necessity. The attach first gives the guest's `agents` session a window `dashboard` running `workmux dashboard` in
-   a loop, and opens on it. Tried on agentvm-repos (a grouped session and a client of a private server, so no one
+   a loop, and opens on it. Tried on agentvm-daisy (a grouped session and a client of a private server, so no one
    else's view moved): Enter on a row moved that client to the agent's window, and the dashboard exited, hence the
    loop. Rewritten in `README.md`, `AGENTS.md` and `fleet help`.
 30. **The guest's tmux in gruvbox; the dashboard first** (decision 12) — `folded`. The user, 2026-11-22: the dashboard
@@ -535,7 +535,7 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
    project, a dashboard of every host's agents built on `methodology hosts --json`, and a laptop `claudes` that
    places and shows. Three findings decided the shape (2026-12-16/17):
    - **No grouped session on a guest.** The roadmap's direction was a window per agent through a grouped tmux
-     session on its guest. With one (`tmux new-session -d -t =agents-everse -s fleet-view-test` on agentvm-repos),
+     session on its guest. With one (`tmux new-session -d -t =agents-everse -s fleet-view-test` on agentvm-daisy),
      `workmux status --all --json` failed: `Error: tmux returned duplicate pane ID: %2`. `tmux display -t %2
      '#{session_name}'` named the view session. A linked window lists its pane twice in the same way. So a window
      attaches a guest session itself, and the "agent session" a window stands for is the guest's tmux session of a
@@ -574,9 +574,9 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
    Rewritten in the decisions above, *Dashboard*, *Testing*, *Contract consumed*, `README.md` and `fleet help`.
 33. **One window per host; the pick moves the guest's client; titled columns** (decisions 6, 8, 16, 20) — `folded`.
    The user, 2026-12-21, after S2c's first look ("it looks nice"): no `·` as a separator (the pane border read
-   `dotfiles · nixos`); the outer tmux should stay the dashboard and the two machines, the pick jumping only in the
+   `dotfiles · daisy`); the outer tmux should stay the dashboard and the two machines, the pick jumping only in the
    corresponding inner tmux; the dashboard in columns with titles and room between them ("agent-methodology collides
-   with nixos": the project column was 16 wide). And one terminal for the laptop on dwm's tag 5, not one per machine:
+   with daisy": the project column was 16 wide). And one terminal for the laptop on dwm's tag 5, not one per machine:
    dwm's own `autostart.sh` (github.com/thodkatz/dwm, built from `~/repos/personal/dwm`) had opened an `ssh … fleet
    --local` terminal per host; it now opens one alacritty running `fleet` (dwm `e331608`). So the project sessions
    (`<fleet>/<project>`, Clarification 31) are gone, and with them the `<project> · <host>` names and the attach
@@ -590,7 +590,7 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
 
    Rewritten in the decisions above, *Layout*, *Dashboard*, *Testing*, `README.md`, `AGENTS.md` and `fleet help`.
 34. **`claudes --host laptop`: the laptop's own microVM** (decision 16) — `folded`. The user, 2026-12-21, whose plain
-   `claudes` on the laptop had gone to nixos: a way to start one on the laptop with the same command, and in its
+   `claudes` on the laptop had gone to daisy: a way to start one on the laptop with the same command, and in its
    microVM, not straight on the laptop. It runs agentvm's `vmssh -c 'cd /workspace/<the cwd under ~/repos> && exec
    claudes …'`: `vmssh` hands its arguments to a login shell in the guest and starts a stopped VM, so agentvm needs no
    change. The folder is the cwd, not the repo's main checkout as on a host: the laptop's files as they are are the
@@ -599,7 +599,7 @@ Each host's `/etc/agentvm/projects.json` (`vmName`, `ip`); on each guest, a tmux
 
    Rewritten in decision 16, `README.md` and `fleet help`.
 35. **A `laptop` window: the laptop's own microVM as a host** (decisions 6, 16, 20, 21) — `folded`. The user, 2026-12-21
-   (a session in dwm): the outer tmux stays the laptop's own, outside any VM, with the windows dashboard, nixos,
+   (a session in dwm): the outer tmux stays the laptop's own, outside any VM, with the windows dashboard, daisy,
    zorbas and laptop; the laptop's shows its guest's tmux as a host's does, and never boots the VM by itself. This
    undoes Clarification 34's "not in the dashboard": the hosts still can't reach that VM, but the laptop's fleet can.
    What decided the shape:

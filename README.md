@@ -28,7 +28,7 @@ in resets it. The `systemd` package's `battery-notify.timer` runs it every minut
 `systemctl --user enable --now battery-notify.timer` (needs `libnotify`).
 
 `repos-pull` keeps `~/repos-vault`, one Obsidian vault of the markdown and text files under every `~/repos`, about
-a second behind, and sends back the notes you write in it. It has a folder per machine: `zorbas/`, `nixos/`,
+a second behind, and sends back the notes you write in it. It has a folder per machine: `zorbas/`, `daisy/`,
 `boubis/` and `laptop/`, this laptop's own `~/repos`. Each folder holds:
 - `repos/<repo>`, each checkout;
 - `worktrees/<repo>/<name>`, the agents' worktrees. They sit under `.claude/worktrees` there, a dot folder that
@@ -83,7 +83,7 @@ The `systemd` package's `repos-pull@<host>.service` runs that loop, one per mach
 sudo pacman -S rsync obsidian inotify-tools
 repos-pull key        # makes ~/.ssh/repos-pull; its public half goes into nixed (every host switched after)
 repos-pull once       # the first pass, for every machine; then, to keep them current:
-systemctl --user enable --now repos-pull@{zorbas,nixos,boubis,laptop}.service
+systemctl --user enable --now repos-pull@{zorbas,daisy,boubis,laptop}.service
 ```
 
 Then, once, in Obsidian: *Open folder as vault* with `~/repos-vault`. Its name, `repos-vault`, is what the autostart
@@ -235,7 +235,7 @@ session, `fleet`, whatever host they run on, and nothing more: its windows are t
   `vmagents` (never unasked). fleet reaches it over its sshd, on the port of `localhost` that agentvm forwards, with
   smolvm's key (`~/.smolvm/keys/id_ed25519`): nothing to set up. A machine without `smolvm` and agentvm (on `PATH`, or
   checked out in `~/repos` or a folder of it) has no such window; `fleet doctor` says why.
-- **A window per host**, named for it (`nixos`, `zorbas`, `boubis`): that host's guest's tmux, attached over ssh, opening
+- **A window per host**, named for it (`daisy`, `zorbas`, `boubis`): that host's guest's tmux, attached over ssh, opening
   on its home session `agents` and workmux's dashboard there (Enter on an agent goes to its window). `C-b` is the
   guest's tmux: `C-b s` its projects' sessions, `C-b w` the tree of them and their agents, `C-b H` home.
 
@@ -297,16 +297,16 @@ tmux set -u -t agents status-left   # the UNATTENDED block comes back at the nex
 
 Setup on the laptop, after the tmux setup above: `tailscale up --accept-routes` (the guests are reached over the
 hosts' advertised routes). The guests trust only their own host's agentvm key, so copy each host's key once and
-let `~/.ssh/config` pick it by subnet (nixos's guests are on `192.168.122.*`, zorbas's on `192.168.123.*`,
-boubis's on `192.168.124.*`, which takes nixos's key: nixed's `new-host.sh seed` copied it there):
+let `~/.ssh/config` pick it by subnet (daisy's guests are on `192.168.122.*`, zorbas's on `192.168.123.*`,
+boubis's on `192.168.124.*`, which takes daisy's key: nixed's `new-host.sh seed` copied it there):
 
 ```shell
-scp theo@nixos:.agentvm/keys/id_ed25519 ~/.ssh/agentvm-nixos
+scp theo@daisy:.agentvm/keys/id_ed25519 ~/.ssh/agentvm-daisy
 scp theo@zorbas:.agentvm/keys/id_ed25519 ~/.ssh/agentvm-zorbas
 cat >> ~/.ssh/config <<'CONF'
 Host 192.168.122.* 192.168.124.*
   User agentvm
-  IdentityFile ~/.ssh/agentvm-nixos
+  IdentityFile ~/.ssh/agentvm-daisy
   StrictHostKeyChecking accept-new
 Host 192.168.123.*
   User agentvm
@@ -393,7 +393,7 @@ after a gap.
 
 ## Forgejo at git.thodkatz.ts.net: a machine's setup
 
-Forgejo runs on the nixos host as `git.thodkatz.ts.net` (it was `git.thodkatz.com` on the VPS until 2026-11-30,
+Forgejo runs on the daisy host as `git.thodkatz.ts.net` (it was `git.thodkatz.com` on the VPS until 2026-11-30,
 selfhosted #16), with git over ssh on port 222 and the web on caddy's 443, both over the tailnet. Once per machine
 (the laptop; the nixed guests are set up by nixed, below):
 

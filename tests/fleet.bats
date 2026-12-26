@@ -14,7 +14,7 @@ setup() {
   OUTER=fleet-outer-$$-$BATS_TEST_NUMBER   # a terminal's client on fleet's server, for the dashboard's jumps
   export FLEET_TMUX_CONF=/dev/null
   export FLEET_REFRESH=600   # the dashboard asks again at Enter, as the tests say
-  export FLEET_HOSTNAME=laptop   # the client tag in the guests' tmux: laptop-fleet (--local's tests: nixos)
+  export FLEET_HOSTNAME=laptop   # the client tag in the guests' tmux: laptop-fleet (--local's tests: daisy)
   export HOME=$BATS_TEST_TMPDIR/home   # no real ~/.agentvm key leaks in
   # fleet's temporary files in the test's folder, which bats removes: teardown's kill-server ends fzf, which SIGKILLs
   # the dashboard's fleet commands, whose folders the next fleet would sweep, the last one's never
@@ -94,7 +94,7 @@ wait_log() {
 @test "ls: one line per guest with its host, an unreachable host one '- -' line, not a failure (D4, D9)" {
   run "$FLEET" ls
   [ "$status" -eq 0 ]
-  [ "$output" = $'nixos agentvm-repos 192.168.122.51\nzorbas agentvm-zorbas 192.168.123.51\nbox3 - -' ]
+  [ "$output" = $'daisy agentvm-daisy 192.168.122.51\nzorbas agentvm-zorbas 192.168.123.51\nbox3 - -' ]
 }
 
 @test "temporary files: none left after a run, and a killed fleet's folder removed by the next, a live one's kept" {
@@ -111,20 +111,20 @@ wait_log() {
 }
 
 @test "temporary files: a fleet still running keeps its folder while another fleet starts and ends" {
-  touch "$FLEET_FIXTURES/slow-nixos"
+  touch "$FLEET_FIXTURES/slow-daisy"
   "$FLEET" ls > "$BATS_TEST_TMPDIR/first" 2>&1 & first=$!
   sleep 0.5
   run "$FLEET" ls
   wait "$first"
   [ "$status" -eq 0 ]
-  [ "$(cat "$BATS_TEST_TMPDIR/first")" = $'nixos agentvm-repos 192.168.122.51\nzorbas agentvm-zorbas 192.168.123.51\nbox3 - -' ]
+  [ "$(cat "$BATS_TEST_TMPDIR/first")" = $'daisy agentvm-daisy 192.168.122.51\nzorbas agentvm-zorbas 192.168.123.51\nbox3 - -' ]
   [ -z "$(ls -A "$TMPDIR")" ]
 }
 
 @test "ls --local: only this host's projects.json (D4)" {
-  AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos run "$FLEET" --local ls
+  AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-daisy.json FLEET_HOSTNAME=daisy run "$FLEET" --local ls
   [ "$status" -eq 0 ]
-  [ "$output" = "nixos agentvm-repos 192.168.122.51" ]
+  [ "$output" = "daisy agentvm-daisy 192.168.122.51" ]
   ! grep -q 'cat /etc/agentvm' "$FLEET_FIXTURES/ssh.log"
 }
 
@@ -134,7 +134,7 @@ wait_log() {
   run "$FLEET" up
   [ "$status" -eq 0 ]
   run fwins
-  [ "$output" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|nixos|nixos' 'fleet|zorbas|zorbas' 'fleet|box3|box3')" ]
+  [ "$output" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|daisy|daisy' 'fleet|zorbas|zorbas' 'fleet|box3|box3')" ]
   [ "$(t list-sessions -F '#S')" = fleet ]
   [ "$(t show -gv @fleet-booted-fleet)" = f3 ]
   [ "$(t show -t =fleet: -v @fleet-mode)" = remote ]
@@ -159,9 +159,9 @@ wait_log() {
   "$FLEET" up
   wait_dash 'S3 clones'
   run t capture-pane -p -t =fleet:dashboard
-  [[ "$output" == *'fleet   '*'   from agentvm-repos (nixos)'* ]]
+  [[ "$output" == *'fleet   '*'   from agentvm-daisy (daisy)'* ]]
   [[ "$output" == *$'HOST     STATE   FREE      PSI      LOAD/CPU   AGENTS\n'* ]]
-  [[ "$output" == *$'nixos    ok      4.7 GiB   0.09 %   0.46       5\n'* ]]
+  [[ "$output" == *$'daisy    ok      4.7 GiB   0.09 %   0.46       5\n'* ]]
   [[ "$output" == *$'zorbas   ok      5.1 GiB   0.01 %   0.61       2\n'* ]]
   [[ "$output" == *'box3     unreachable: no answer in 6 s'* ]]
   [[ "$output" == *'Enter: go to the agent    type: filter    Esc: clear it    ctrl-r: ask again'* ]]
@@ -169,8 +169,8 @@ wait_log() {
   [[ "$output" == *'agent>'* ]]
   [[ "$output" == *'7/7'* ]]
   [[ "$output" == *$'PROJECT             HOST     STATUS    TASK\n'* ]]
-  [[ "$output" == *$'(home)              nixos    -         scratch\n'*$'agent-methodology   nixos    working   long name\n'*$'ethaae              zorbas   working   ΕΘΑΑΕ auditor dashboard\n'* ]]
-  [[ "$output" == *$'nixed               nixos    working   S2b one tmux across machines\n'*$'nixed               nixos    done      Cross-host roadmap\n'*$'nixed               zorbas   waiting   S3 clones'* ]]
+  [[ "$output" == *$'(home)              daisy    -         scratch\n'*$'agent-methodology   daisy    working   long name\n'*$'ethaae              zorbas   working   ΕΘΑΑΕ auditor dashboard\n'* ]]
+  [[ "$output" == *$'nixed               daisy    working   S2b one tmux across machines\n'*$'nixed               daisy    done      Cross-host roadmap\n'*$'nixed               zorbas   waiting   S3 clones'* ]]
   # the status in colour
   t capture-pane -p -e -t =fleet:dashboard | grep -qF $'\e[1m\e[31mwaiting'
   # its first list was up's answer: the hosts asked once
@@ -192,13 +192,13 @@ wait_log() {
   [ "$(cat "$FLEET_FIXTURES/selected")" = $'select 192.168.123.51 %5\nswitch 192.168.123.51 laptop-fleet %5' ]
   wait_dash 'went to nixed on zorbas (pane %5)'
   # a host's window closed: made again, its attach on the agent, not on the guest's dashboard, which would undo it
-  t kill-window -t '=fleet:nixos'
+  t kill-window -t '=fleet:daisy'
   t switch-client -c "$(t list-clients -F '#{client_name}')" -t =fleet:dashboard
   query 'scratch'
   enter_until '[ "$(where)" != fleet:dashboard ]'
-  [ "$(where)" = 'fleet:nixos' ]
+  [ "$(where)" = 'fleet:daisy' ]
   grep -q 'select 192.168.122.51 %3' "$FLEET_FIXTURES/selected"
-  [[ "$(t display -p -t '=fleet:nixos' '#{pane_start_command}')" == *_attach*nixos*192.168.122.51*%3* ]]
+  [[ "$(t display -p -t '=fleet:daisy' '#{pane_start_command}')" == *_attach*daisy*192.168.122.51*%3* ]]
   wait_log "agentvm@192.168.122.51 p=%3 k=laptop-fleet .*select-window -t \"\$p\" .*switch-client -t \"\$p\""
   # a host's window whose client isn't there (its attach not up, or from before the tag): its attach started again on
   # the agent
@@ -232,7 +232,7 @@ wait_log() {
   touch "$FLEET_FIXTURES/panegone-192.168.122.51%8"
   query 'roadmap'
   n=$(grep -c 'methodology hosts --json' "$FLEET_FIXTURES/ssh.log")
-  enter_until "t capture-pane -p -t =fleet:dashboard | grep -qF 'that agent on nixos is gone since the last ask: asking again'"
+  enter_until "t capture-pane -p -t =fleet:dashboard | grep -qF 'that agent on daisy is gone since the last ask: asking again'"
   [ "$(where)" = 'fleet:dashboard' ]
   # the hosts asked again
   for _ in $(seq 50); do [ "$(grep -c 'methodology hosts --json' "$FLEET_FIXTURES/ssh.log")" -gt "$n" ] && break; sleep 0.1; done
@@ -250,7 +250,7 @@ wait_log() {
   wait_dash 'screen of %4 on 192.168.123.51'
   touch "$FLEET_FIXTURES/panegone-192.168.122.51%2"
   t send-keys -t =fleet:dashboard Down
-  wait_dash 'that agent on nixos is gone since the last ask (ctrl-r asks again)'
+  wait_dash 'that agent on daisy is gone since the last ask (ctrl-r asks again)'
 }
 
 @test "dashboard: asks again every FLEET_REFRESH s, and at ctrl-r; the cursor stays on its agent" {
@@ -288,14 +288,14 @@ wait_log() {
   jq '.hosts[0] += {"ok": false, "error": "no answer in 6 s", "sessions": null}' "$BATS_TEST_TMPDIR/all.json" > "$FLEET_FIXTURES/hosts.json"
   t send-keys -t =fleet:dashboard C-r
   for _ in $(seq 50); do t list-windows -t =fleet -F '#W' | grep -qx zorbas && break; sleep 0.1; done
-  [ "$(fwins)" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|nixos|nixos' 'fleet|box3|box3' 'fleet|zorbas|zorbas')" ]
+  [ "$(fwins)" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|daisy|daisy' 'fleet|box3|box3' 'fleet|zorbas|zorbas')" ]
 }
 
 @test "sync: the asker down, the next guest answers; the one that answered is asked first next time" {
   touch "$FLEET_FIXTURES/fail-192.168.122.51"
   run "$FLEET" up
   [ "$status" -eq 0 ]
-  t list-windows -t =fleet -F '#W' | grep -qx nixos
+  t list-windows -t =fleet -F '#W' | grep -qx daisy
   [ "$(cat "$FLEET_STATE/fleet/asker")" = 'zorbas agentvm-zorbas 192.168.123.51' ]
   wait_dash 'S3 clones'   # fzf up: a key before that is lost
   : > "$FLEET_FIXTURES/ssh.log"
@@ -319,11 +319,11 @@ wait_log() {
 @test "attach: a host down says so, keeps its window, and attaches again at Enter or once it answers" {
   touch "$FLEET_FIXTURES/fail-192.168.122.51"   # zorbas's guest answers for every host
   "$FLEET" up
-  for _ in $(seq 50); do t capture-pane -p -t '=fleet:nixos' | grep -q "not attached" && break; sleep 0.1; done
-  t capture-pane -p -t '=fleet:nixos' | grep -qx "\[fleet\] nixos not attached; Enter or 15 s attaches again"
+  for _ in $(seq 50); do t capture-pane -p -t '=fleet:daisy' | grep -q "not attached" && break; sleep 0.1; done
+  t capture-pane -p -t '=fleet:daisy' | grep -qx "\[fleet\] daisy not attached; Enter or 15 s attaches again"
   n=$(grep -c 'agentvm@192.168.122.51 p=' "$FLEET_FIXTURES/ssh.log")
   rm "$FLEET_FIXTURES/fail-192.168.122.51"
-  t send-keys -t '=fleet:nixos' Enter
+  t send-keys -t '=fleet:daisy' Enter
   for _ in $(seq 50); do [ "$(grep -c 'agentvm@192.168.122.51 p=' "$FLEET_FIXTURES/ssh.log")" -gt "$n" ] && break; sleep 0.1; done
   [ "$(grep -c 'agentvm@192.168.122.51 p=' "$FLEET_FIXTURES/ssh.log")" -gt "$n" ]
 }
@@ -362,40 +362,40 @@ wait_log() {
 }
 
 @test "up --local: session fleet-<host>, every host from its own guest, another host's guest through it (S2b decision 1)" {
-  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
+  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-daisy.json FLEET_HOSTNAME=daisy
   run "$FLEET" --local up
   [ "$status" -eq 0 ]
   run fwins
-  [ "$output" = "$(printf '%s\n' 'fleet-nixos|dashboard|' 'fleet-nixos|nixos|nixos' 'fleet-nixos|zorbas|zorbas' 'fleet-nixos|box3|box3')" ]
-  [ "$(t show -t =fleet-nixos: -v @fleet-mode)" = local ]
+  [ "$output" = "$(printf '%s\n' 'fleet-daisy|dashboard|' 'fleet-daisy|daisy|daisy' 'fleet-daisy|zorbas|zorbas' 'fleet-daisy|box3|box3')" ]
+  [ "$(t show -t =fleet-daisy: -v @fleet-mode)" = local ]
   ! grep -q 'theo@' "$FLEET_FIXTURES/ssh.log"
   # its own guest straight, zorbas's through it, each with a terminal
-  wait_log "nested 192.168.122.51 -> -t .*agentvm@192.168.123.51 p='' k=nixos-fleet-nixos"
+  wait_log "nested 192.168.122.51 -> -t .*agentvm@192.168.123.51 p='' k=daisy-fleet-daisy"
   grep 'agentvm@192.168.122.51 ssh' "$FLEET_FIXTURES/ssh.log" | grep -q '^ssh -t '
-  wait_log "^ssh -t .*agentvm@192.168.122.51 p='' k=nixos-fleet-nixos"
+  wait_log "^ssh -t .*agentvm@192.168.122.51 p='' k=daisy-fleet-daisy"
 }
 
 @test "up: no guest at all is said, and no session" {
-  echo '{}' > "$FLEET_FIXTURES/projects-nixos.json"
-  AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos run "$FLEET" --local up
+  echo '{}' > "$FLEET_FIXTURES/projects-daisy.json"
+  AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-daisy.json FLEET_HOSTNAME=daisy run "$FLEET" --local up
   [ "$status" -eq 1 ]
-  [[ "$output" == *"fleet: no guests: $FLEET_FIXTURES/projects-nixos.json lists none" ]]
-  ! t has-session -t =fleet-nixos 2>/dev/null
+  [[ "$output" == *"fleet: no guests: $FLEET_FIXTURES/projects-daisy.json lists none" ]]
+  ! t has-session -t =fleet-daisy 2>/dev/null
 }
 
 @test "--local with no projects.json: said once, as what to do, and no session" {
   for c in "" up ls; do
-    AGENTVM_PROJECTS=$BATS_TEST_TMPDIR/none.json FLEET_HOSTNAME=nixos run "$FLEET" --local $c
+    AGENTVM_PROJECTS=$BATS_TEST_TMPDIR/none.json FLEET_HOSTNAME=daisy run "$FLEET" --local $c
     [ "$status" -eq 1 ]
     [ "$output" = "fleet: no $BATS_TEST_TMPDIR/none.json: no agentvm guests on this machine; drop --local to reach the hosts in $FLEET_HOSTS_FILE" ]
   done
-  ! t has-session -t =fleet-nixos 2>/dev/null
-  AGENTVM_PROJECTS=$BATS_TEST_TMPDIR/none.json FLEET_HOSTNAME=nixos run "$FLEET" --local attach agentvm-repos
+  ! t has-session -t =fleet-daisy 2>/dev/null
+  AGENTVM_PROJECTS=$BATS_TEST_TMPDIR/none.json FLEET_HOSTNAME=daisy run "$FLEET" --local attach agentvm-daisy
   [ "$output" = "fleet: no $BATS_TEST_TMPDIR/none.json: no agentvm guests on this machine; drop --local to reach the hosts in $FLEET_HOSTS_FILE" ]
 }
 
 @test "--local with no projects.json: a running session is still attached" {
-  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
+  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-daisy.json FLEET_HOSTNAME=daisy
   "$FLEET" --local up
   AGENTVM_PROJECTS=$BATS_TEST_TMPDIR/none.json run "$FLEET" --local up
   [ "$status" -eq 0 ]
@@ -405,11 +405,11 @@ wait_log() {
 @test "no hosts file: said once" {
   FLEET_HOSTS_FILE=$BATS_TEST_TMPDIR/none run "$FLEET"
   [ "$status" -eq 1 ]
-  [ "$output" = "fleet: no hosts file $BATS_TEST_TMPDIR/none (one ssh destination per line, e.g. theo@nixos), or use --local" ]
+  [ "$output" = "fleet: no hosts file $BATS_TEST_TMPDIR/none (one ssh destination per line, e.g. theo@daisy), or use --local" ]
 }
 
 @test "doctor --local names a missing projects.json" {
-  AGENTVM_PROJECTS=$BATS_TEST_TMPDIR/none.json FLEET_HOSTNAME=nixos run "$FLEET" --local doctor
+  AGENTVM_PROJECTS=$BATS_TEST_TMPDIR/none.json FLEET_HOSTNAME=daisy run "$FLEET" --local doctor
   [ "$status" -eq 1 ]
   [[ "$output" == *"FAIL  no $BATS_TEST_TMPDIR/none.json: no agentvm guests on this machine"* ]]
   [[ "$output" != *"No such file"* ]]
@@ -456,7 +456,7 @@ wait_win() {
 @test "laptop: running, its window comes last and attaches its guest's tmux over ssh on localhost, with smolvm's key, in a login shell" {
   laptop_machine running
   "$FLEET" up
-  [ "$(fwins)" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|nixos|nixos' 'fleet|zorbas|zorbas' 'fleet|box3|box3' 'fleet|laptop|laptop')" ]
+  [ "$(fwins)" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|daisy|daisy' 'fleet|zorbas|zorbas' 'fleet|box3|box3' 'fleet|laptop|laptop')" ]
   wait_log "agentvm@localhost:29229 p='' k=laptop-fleet r=0 .*att attach -t =agents"
   grep "agentvm@localhost bash -lc .*att" "$FLEET_FIXTURES/ssh.log" | grep -q -- "^ssh -t .* -o IdentitiesOnly=yes -i $HOME/.smolvm/keys/id_ed25519 -p 29229 agentvm@localhost"
   # smolvm was only asked, and agentvm's vmssh, which starts a machine, not called
@@ -471,7 +471,7 @@ wait_win() {
   t kill-window -t =fleet:zorbas
   t send-keys -t =fleet:dashboard C-r
   for _ in $(seq 50); do t list-windows -t =fleet -F '#W' | grep -qx zorbas && break; sleep 0.1; done
-  [ "$(fwins)" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|nixos|nixos' 'fleet|box3|box3' 'fleet|zorbas|zorbas' 'fleet|laptop|laptop')" ]
+  [ "$(fwins)" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|daisy|daisy' 'fleet|box3|box3' 'fleet|zorbas|zorbas' 'fleet|laptop|laptop')" ]
 }
 
 @test "laptop: running, its agents are in the list with the laptop's own memory; the preview reads one and Enter lands on it" {
@@ -554,41 +554,41 @@ peer() {
 }
 
 @test "peer --local: the laptop's agents are listed and its window attaches through this host's guest, on its port, in a login shell" {
-  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
+  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-daisy.json FLEET_HOSTNAME=daisy
   peer true
   "$FLEET" --local up
-  wait_dash 'By the tailnet' fleet-nixos
-  [ "$(t list-windows -t =fleet-nixos -F '#W' | tail -n 1)" = laptop ]
+  wait_dash 'By the tailnet' fleet-daisy
+  [ "$(t list-windows -t =fleet-daisy -F '#W' | tail -n 1)" = laptop ]
   wait_log "nested 192.168.122.51 -> -t .*-p 2222 agentvm@100.64.0.1 bash -lc "
-  wait_log "agentvm@100.64.0.1:2222 p='' k=nixos-fleet-nixos"
+  wait_log "agentvm@100.64.0.1:2222 p='' k=daisy-fleet-daisy"
   # Enter lands on its agent, through the same way
-  client fleet-nixos
-  query 'By the tailnet' fleet-nixos
-  enter_until '[ "$(where)" = fleet-nixos:laptop ]' fleet-nixos
+  client fleet-daisy
+  query 'By the tailnet' fleet-daisy
+  enter_until '[ "$(where)" = fleet-daisy:laptop ]' fleet-daisy
   grep -qx 'select 100.64.0.1:2222 %1' "$FLEET_FIXTURES/selected"
 }
 
 @test "peer --local: off, the dashboard and ctrl-n's list say so, and doctor finds no fault in it" {
-  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
+  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-daisy.json FLEET_HOSTNAME=daisy
   peer false
   "$FLEET" --local up
-  wait_dash 'off or asleep' fleet-nixos
-  ! t capture-pane -p -t =fleet-nixos:dashboard | grep 'off or asleep' | grep -q unreachable || false
-  grep -q $'^laptop\t100.64.0.1:2222\t192.168.122.51\t0\toff or asleep$' "$FLEET_STATE/fleet-nixos/places"
+  wait_dash 'off or asleep' fleet-daisy
+  ! t capture-pane -p -t =fleet-daisy:dashboard | grep 'off or asleep' | grep -q unreachable || false
+  grep -q $'^laptop\t100.64.0.1:2222\t192.168.122.51\t0\toff or asleep$' "$FLEET_STATE/fleet-daisy/places"
   run "$FLEET" --local doctor
   [[ "$output" == *'laptop off or asleep'* ]]
   [[ "$output" != *'FAIL  ssh agentvm@100.64.0.1'* ]]
 }
 
 @test "peer --local: claudes --host laptop starts on its port, in the checkout it has" {
-  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
+  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-daisy.json FLEET_HOSTNAME=daisy
   peer true
   jq -c '{host: "laptop", ip: "100.64.0.1", why: "--host laptop", origin: "git@forge.example:thodkatz/dwm.git", hosts: [.hosts[] | select(.host == "laptop")]}' \
     "$FLEET_FIXTURES/hosts.json" > "$FLEET_FIXTURES/pick-laptop.json"
   run "$FLEET" --local claudes --repo dwm --host laptop --unattended "go"
   [ "$status" -eq 0 ]
   grep -F 'nested 192.168.122.51 -> ' "$FLEET_FIXTURES/ssh.log" | grep -F -- '-p 2222 agentvm@100.64.0.1 bash -lc ' | grep -F 'methodology' | grep -qF 'next'
-  grep -qF 'agentvm@100.64.0.1:2222 d=$(methodology clones --checkout dwm git@forge.example:thodkatz/dwm.git) && cd "$d" && AGENT_PLACED_FROM=nixos methodology next --unattended go' "$FLEET_FIXTURES/ssh.log"
+  grep -qF 'agentvm@100.64.0.1:2222 d=$(methodology clones --checkout dwm git@forge.example:thodkatz/dwm.git) && cd "$d" && AGENT_PLACED_FROM=daisy methodology next --unattended go' "$FLEET_FIXTURES/ssh.log"
 }
 
 @test "laptop: no pool guest answers: its agents and window all the same, and the header says who didn't" {
@@ -619,12 +619,12 @@ peer() {
   ln -s "$ROOT/tests/stub/smolvm-laptop" "$BATS_TEST_TMPDIR/smol/smolvm"
   mv "$FLEET_REPOS/personal/agentvm" "$BATS_TEST_TMPDIR/away"; check_none
   mv "$BATS_TEST_TMPDIR/away" "$FLEET_REPOS/personal/agentvm"; : > "$FLEET_FIXTURES/smolvm.log"
-  AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos check_none --local
+  AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-daisy.json FLEET_HOSTNAME=daisy check_none --local
   [ ! -s "$FLEET_FIXTURES/smolvm.log" ]
 }
 
 @test "laptop: doctor says its state, running, off or none, and names its ssh when it fails" {
-  printf 'theo@nixos\ntheo@zorbas\n' > "$FLEET_HOSTS_FILE"
+  printf 'theo@daisy\ntheo@zorbas\n' > "$FLEET_HOSTS_FILE"
   run "$FLEET" doctor
   [ "$status" -eq 0 ]
   [[ "$output" == *'ok    laptop: no window for it (no smolvm on PATH)'* ]]
@@ -649,7 +649,7 @@ peer() {
 new_setup() {
   laptop_machine "${1:-running}"
   git init -q "$FLEET_REPOS/personal/dwm"; git init -q "$FLEET_REPOS/dotfiles"
-  git init -q "$FLEET_REPOS/dwm nixos laptop/tool"   # a path that matches what the tests type: names alone are searched
+  git init -q "$FLEET_REPOS/dwm daisy laptop/tool"   # a path that matches what the tests type: names alone are searched
   git -C "$FLEET_REPOS/personal/dwm" remote add origin git@github.com:thodkatz/dwm.git
   mkdir -p "$FLEET_REPOS/dotfiles/vendored/.git" "$FLEET_REPOS/notes"
   printf 'nixed\ndotfiles\n' > "$FLEET_FIXTURES/repos-192.168.122.51"
@@ -684,7 +684,7 @@ wait_where() { for _ in $(seq 80); do [ "$(where)" = "$1" ] && return 0; sleep 0
   [ "$(grep -cE '(~|/).*repos/dotfiles$' <<<"$output")" = 1 ]
   [ "$(grep -c dotfiles <<<"$output")" = 1 ]
   grep -qE 'dwm .*repos/personal/dwm$' <<<"$output"
-  grep -qE 'nixed +on nixos, zorbas$' <<<"$output"
+  grep -qE 'nixed +on daisy, zorbas$' <<<"$output"
   grep -qE 'ethaae +on zorbas$' <<<"$output"
   ! grep -qE 'vendored|notes' <<<"$output" || false
   choose_line repo ethaae
@@ -692,7 +692,7 @@ wait_where() { for _ in $(seq 80); do [ "$(where)" = "$1" ] && return 0; sleep 0
   wait_dash 'no checkout of ethaae in'   # the last line
   run t capture-pane -p -t =fleet:dashboard
   grep -qE 'auto +the pick: the host with the most free memory' <<<"$output"
-  grep -qE 'nixos +4.7 GiB free' <<<"$output"
+  grep -qE 'daisy +4.7 GiB free' <<<"$output"
   grep -qE 'zorbas +5.1 GiB free' <<<"$output"
   grep -qE 'box3 +unreachable: no answer in 6 s' <<<"$output"
   grep -qE 'laptop +no checkout of ethaae in ' <<<"$output"
@@ -710,9 +710,9 @@ wait_where() { for _ in $(seq 80); do [ "$(where)" = "$1" ] && return 0; sleep 0
   wait_dash 'started a session in dwm (auto)'
 }
 
-@test "ctrl-n: a host named takes it: nixos, zorbas" {
+@test "ctrl-n: a host named takes it: daisy, zorbas" {
   new_setup
-  for h in nixos:192.168.122.51 zorbas:192.168.123.51; do
+  for h in daisy:192.168.122.51 zorbas:192.168.123.51; do
     pick_repo dwm
     choose_line where "${h%:*}"
     t send-keys -t =fleet:dashboard Enter
@@ -765,18 +765,18 @@ wait_where() { for _ in $(seq 80); do [ "$(where)" = "$1" ] && return 0; sleep 0
 @test "ctrl-n --local: the host's own checkouts, the hosts, no laptop" {
   laptop_machine running
   git init -q "$FLEET_REPOS/nixed"
-  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
+  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-daisy.json FLEET_HOSTNAME=daisy
   "$FLEET" --local up
-  wait_dash 'S3 clones' fleet-nixos
+  wait_dash 'S3 clones' fleet-daisy
   run "$FLEET" --local _repos
   grep -qP '^nixed\tnixed ' <<<"$output"
   run "$FLEET" --local _places nixed
-  [ "$(cut -f 1 <<<"$output")" = $'auto\nnixos\nzorbas\nbox3' ]
+  [ "$(cut -f 1 <<<"$output")" = $'auto\ndaisy\nzorbas\nbox3' ]
   [[ "$output" != *laptop* ]]
 }
 
 @test "claudes: a pick that chooses the laptop is refused: only a named choice goes there" {
-  echo '{"host": "laptop", "ip": "192.168.125.51", "local": false, "me": "nixos", "why": "the most free memory", "hosts": []}' > "$FLEET_FIXTURES/pick.json"
+  echo '{"host": "laptop", "ip": "192.168.125.51", "local": false, "me": "daisy", "why": "the most free memory", "hosts": []}' > "$FLEET_FIXTURES/pick.json"
   run "$FLEET" claudes --repo nixed "x"
   [ "$status" -eq 1 ]
   [[ "$output" == *'the pick chose the laptop, which only a named choice may'* ]]
@@ -831,7 +831,7 @@ wait_where() { for _ in $(seq 80); do [ "$(where)" = "$1" ] && return 0; sleep 0
   export FLEET_REPOS=$BATS_TEST_TMPDIR/repos FLEET_HOSTNAME=laptop
   git init -q "$d"; git -C "$d" remote add origin "$o"
   # no host fits (as with no origin, or every host vetoed): the pick names none, and the host chosen has no clone
-  echo '{"host": "nixos", "ip": "192.168.122.51", "local": true, "me": "nixos", "why": "no host fits (x); here, as before", "hosts": [{"host": "nixos", "clone": false}]}' > "$FLEET_FIXTURES/pick.json"
+  echo '{"host": "daisy", "ip": "192.168.122.51", "local": true, "me": "daisy", "why": "no host fits (x); here, as before", "hosts": [{"host": "daisy", "clone": false}]}' > "$FLEET_FIXTURES/pick.json"
   cd "$d"
   run "$FLEET" claudes --unattended "go"
   [ "$status" -eq 0 ]
@@ -848,16 +848,16 @@ wait_where() { for _ in $(seq 80); do [ "$(where)" = "$1" ] && return 0; sleep 0
     : > "$FLEET_FIXTURES/ssh.log"
     run "$FLEET" claudes --repo dwm --unattended "go"
     [ "$status" -eq 1 ]
-    [[ "$output" == 'fleet: claudes: no guest to start dwm in: nixos has no clone of it'* ]]
+    [[ "$output" == 'fleet: claudes: no guest to start dwm in: daisy has no clone of it'* ]]
     ! grep -qE 'methodology next|secret|/srv/dwm' "$FLEET_FIXTURES/ssh.log" || false
     git -C "$d" remote get-url origin >/dev/null 2>&1 || git -C "$d" remote add origin x
   done
 }
 
 @test "claudes: --unattended starts and shows nothing; --repo and --host go where they say; no repo is said" {
-  FLEET_HOSTNAME=laptop run "$FLEET" claudes --repo everse --host nixos --unattended "go"
+  FLEET_HOSTNAME=laptop run "$FLEET" claudes --repo everse --host daisy --unattended "go"
   [ "$status" -eq 0 ]
-  grep 'methodology hosts --pick' "$FLEET_FIXTURES/ssh.log" | grep -q -- '--repo everse.* --host nixos --json'
+  grep 'methodology hosts --pick' "$FLEET_FIXTURES/ssh.log" | grep -q -- '--repo everse.* --host daisy --json'
   grep -q 'cd /workspace/everse && AGENT_PLACED_FROM=laptop methodology next --unattended go' "$FLEET_FIXTURES/ssh.log"
   ! grep -q 'tmux select-window' "$FLEET_FIXTURES/ssh.log" || false
   cd "$BATS_TEST_TMPDIR"
@@ -881,7 +881,7 @@ wait_where() { for _ in $(seq 80); do [ "$(where)" = "$1" ] && return 0; sleep 0
   touch "$FLEET_FIXTURES/pick-error"
   run "$FLEET" claudes --repo nixed --host nope "x"
   [ "$status" -eq 1 ]
-  [ "$output" = 'fleet: claudes: --host nope: no such host in the pool (nixos, zorbas, box3)' ]
+  [ "$output" = 'fleet: claudes: --host nope: no such host in the pool (daisy, zorbas, box3)' ]
   ! grep -q 'methodology next' "$FLEET_FIXTURES/ssh.log" || false
   rm "$FLEET_FIXTURES/pick-error"; touch "$FLEET_FIXTURES/nopane"
   run "$FLEET" claudes --repo nixed "x"
@@ -945,32 +945,32 @@ EOF
 }
 
 @test "dashboard --local: the pick and the preview reach another host's guest through this host's own" {
-  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
+  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-daisy.json FLEET_HOSTNAME=daisy
   "$FLEET" --local up
-  client fleet-nixos
-  wait_dash 'S3 clones' fleet-nixos
-  query 'S3 cl' fleet-nixos
-  wait_dash 'screen of %5 on 192.168.123.51' fleet-nixos
+  client fleet-daisy
+  wait_dash 'S3 clones' fleet-daisy
+  query 'S3 cl' fleet-daisy
+  wait_dash 'screen of %5 on 192.168.123.51' fleet-daisy
   grep -q 'nested 192.168.122.51 -> .*agentvm@192.168.123.51 tmux capture-pane -p -e -t %5' "$FLEET_FIXTURES/ssh.log"
-  enter_until '[ "$(where)" != fleet-nixos:dashboard ]' fleet-nixos
-  [ "$(where)" = 'fleet-nixos:zorbas' ]
+  enter_until '[ "$(where)" != fleet-daisy:dashboard ]' fleet-daisy
+  [ "$(where)" = 'fleet-daisy:zorbas' ]
   grep -q 'nested 192.168.122.51 -> .*agentvm@192.168.123.51 tmux display -p -t %5 .*tmux select-window -t %5' "$FLEET_FIXTURES/ssh.log"
-  grep -qx 'switch 192.168.123.51 nixos-fleet-nixos %5' "$FLEET_FIXTURES/selected"
+  grep -qx 'switch 192.168.123.51 daisy-fleet-daisy %5' "$FLEET_FIXTURES/selected"
   # its own host's agent straight
-  t switch-client -c "$(t list-clients -F '#{client_name}')" -t =fleet-nixos:dashboard
-  query 'native' fleet-nixos
-  enter_until '[ "$(where)" != fleet-nixos:dashboard ]' fleet-nixos
-  [ "$(where)" = 'fleet-nixos:nixos' ]
+  t switch-client -c "$(t list-clients -F '#{client_name}')" -t =fleet-daisy:dashboard
+  query 'native' fleet-daisy
+  enter_until '[ "$(where)" != fleet-daisy:dashboard ]' fleet-daisy
+  [ "$(where)" = 'fleet-daisy:daisy' ]
   grep -q '^ssh .*agentvm@192.168.122.51 tmux display -p -t %2' "$FLEET_FIXTURES/ssh.log"
-  grep -qx 'switch 192.168.122.51 nixos-fleet-nixos %2' "$FLEET_FIXTURES/selected"
+  grep -qx 'switch 192.168.122.51 daisy-fleet-daisy %2' "$FLEET_FIXTURES/selected"
 }
 
 @test "claudes --local: another host's start and its window go through this host's own guest" {
-  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
+  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-daisy.json FLEET_HOSTNAME=daisy
   TMUX=/fake,1,0 run "$FLEET" --local claudes --repo nixed "x"
-  grep -q 'nested 192.168.122.51 -> .*agentvm@192.168.123.51 cd /workspace/nixed && AGENT_PLACED_FROM=nixos methodology next x' "$FLEET_FIXTURES/ssh.log"
+  grep -q 'nested 192.168.122.51 -> .*agentvm@192.168.123.51 cd /workspace/nixed && AGENT_PLACED_FROM=daisy methodology next x' "$FLEET_FIXTURES/ssh.log"
   grep -q 'nested 192.168.122.51 -> .*agentvm@192.168.123.51 tmux display -p -t %7 .*tmux select-window -t %7' "$FLEET_FIXTURES/ssh.log"
-  [ "$(t display -p -t =fleet-nixos: '#W')" = zorbas ]
+  [ "$(t display -p -t =fleet-daisy: '#W')" = zorbas ]
 }
 
 # --- the attach: one guest from this terminal, the dashboard window ---------------
@@ -999,18 +999,18 @@ EOF
 }
 
 @test "attach: the one guest of one host is attached from this terminal, on its dashboard; no fleet session (Clarification 29)" {
-  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
+  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-daisy.json FLEET_HOSTNAME=daisy
   touch "$FLEET_FIXTURES/single-192.168.122.51"
   run timeout 3 "$FLEET" --local
   [ "$status" -eq 124 ]   # the stub's attach holds, as a real one does
   grep '^ssh -t .*agentvm@192.168.122.51 ' "$FLEET_FIXTURES/ssh.log" | grep -qF 'att attach -t =agents \; select-window -t =agents:dashboard'
-  ! t has-session -t =fleet-nixos 2>/dev/null
+  ! t has-session -t =fleet-daisy 2>/dev/null
 }
 
 @test "attach: one guest here but a pool of hosts behind it gets the session, which spans them" {
-  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
+  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-daisy.json FLEET_HOSTNAME=daisy
   run timeout 3 "$FLEET" --local   # no terminal here, so its own tmux attach fails; the session is made first
-  t list-windows -t =fleet-nixos -F '#W' | grep -qx zorbas
+  t list-windows -t =fleet-daisy -F '#W' | grep -qx zorbas
 }
 
 @test "attach GUEST: that guest from this terminal, of several; an unknown one dies" {
@@ -1032,12 +1032,12 @@ EOF
   [ "$status" -eq 1 ]
   [[ "$output" == *'FAIL  ssh theo@box3'* ]]
   [[ "$output" == *$'FAIL  ssh agentvm@192.168.123.51 (agentvm-zorbas): no ssh, or no tmux there\n      ssh: connect to host 192.168.123.51 port 22: Connection timed out'* ]]
-  [[ "$output" == *'ok    ssh agentvm@192.168.122.51 (agentvm-repos): tmux'* ]]
-  [[ "$output" == *'ok    methodology hosts --json on agentvm-repos (192.168.122.51): nixos ok, zorbas ok, box3 unreachable'* ]]
+  [[ "$output" == *'ok    ssh agentvm@192.168.122.51 (agentvm-daisy): tmux'* ]]
+  [[ "$output" == *'ok    methodology hosts --json on agentvm-daisy (192.168.122.51): daisy ok, zorbas ok, box3 unreachable'* ]]
   rm "$FLEET_FIXTURES/fail-192.168.123.51"; touch "$FLEET_FIXTURES/notmux-192.168.122.51"
   run "$FLEET" doctor
   [ "$status" -eq 1 ]
-  [[ "$output" == *'FAIL  ssh agentvm@192.168.122.51 (agentvm-repos): no ssh, or no tmux there'* ]]
+  [[ "$output" == *'FAIL  ssh agentvm@192.168.122.51 (agentvm-daisy): no ssh, or no tmux there'* ]]
 }
 
 @test "doctor: fzf missing, or one without every(N), is named: the dashboard needs it" {
@@ -1049,27 +1049,27 @@ EOF
 }
 
 @test "doctor: all good exits 0 (D14)" {
-  printf 'theo@nixos\ntheo@zorbas\n' > "$FLEET_HOSTS_FILE"
+  printf 'theo@daisy\ntheo@zorbas\n' > "$FLEET_HOSTS_FILE"
   run "$FLEET" doctor
   [ "$status" -eq 0 ]
   [[ "$output" != *FAIL* ]]
-  [[ "$output" == *'ok    ssh theo@nixos'* ]]
+  [[ "$output" == *'ok    ssh theo@daisy'* ]]
   [[ "$output" == *'ok    fzf'* ]]
   [[ "$output" == *'ok    route to 192.168.123.51 via tailscale'* ]]
   [[ "$output" == *'ok    ssh agentvm@192.168.123.51 (agentvm-zorbas): tmux'* ]]
 }
 
 @test "doctor --local: every other host's guest through this one's, an unreachable one named with ssh's reason" {
-  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
+  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-daisy.json FLEET_HOSTNAME=daisy
   run "$FLEET" --local doctor
   [ "$status" -eq 1 ]
-  [[ "$output" == *'ok    ssh agentvm@192.168.123.51 (agentvm-zorbas on zorbas) through agentvm-repos: tmux'* ]]
-  [[ "$output" == *$'FAIL  ssh agentvm@192.168.124.51 (agentvm-box3 on box3) through agentvm-repos: no ssh, or no tmux there\n      ssh: connect to host 192.168.124.51 port 22: Connection timed out'* ]]
+  [[ "$output" == *'ok    ssh agentvm@192.168.123.51 (agentvm-zorbas on zorbas) through agentvm-daisy: tmux'* ]]
+  [[ "$output" == *$'FAIL  ssh agentvm@192.168.124.51 (agentvm-box3 on box3) through agentvm-daisy: no ssh, or no tmux there\n      ssh: connect to host 192.168.124.51 port 22: Connection timed out'* ]]
   grep -q 'nested 192.168.122.51 -> -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new agentvm@192.168.123.51 command -v tmux' "$FLEET_FIXTURES/ssh.log"
   # the guests' own trust missing: named too
   touch "$FLEET_FIXTURES/nonested-192.168.122.51"
   run "$FLEET" --local doctor
-  [[ "$output" == *$'FAIL  ssh agentvm@192.168.123.51 (agentvm-zorbas on zorbas) through agentvm-repos: no ssh, or no tmux there\n      agentvm@x: Permission denied (publickey).'* ]]
+  [[ "$output" == *$'FAIL  ssh agentvm@192.168.123.51 (agentvm-zorbas on zorbas) through agentvm-daisy: no ssh, or no tmux there\n      agentvm@x: Permission denied (publickey).'* ]]
 }
 
 @test "ssh: guests get accept-new, hosts don't; no -i by default" {
@@ -1082,7 +1082,7 @@ EOF
 @test "ssh: discovery and the asks share a connection; the attach doesn't" {
   "$FLEET" up
   wait_log 'agentvm@192.168.122.51 .*att attach'
-  grep -q "ControlMaster=auto -o ControlPath=$FLEET_STATE/ssh/%C -o ControlPersist=10m .* theo@nixos cat /etc/agentvm/projects.json" "$FLEET_FIXTURES/ssh.log"
+  grep -q "ControlMaster=auto -o ControlPath=$FLEET_STATE/ssh/%C -o ControlPersist=10m .* theo@daisy cat /etc/agentvm/projects.json" "$FLEET_FIXTURES/ssh.log"
   grep -q "ControlMaster=auto .* agentvm@192.168.122.51 out=" "$FLEET_FIXTURES/ssh.log"
   ! grep 'att attach' "$FLEET_FIXTURES/ssh.log" | grep -q ControlMaster || false
   [ "$(stat -c %a "$FLEET_STATE/ssh")" = 700 ]
@@ -1096,11 +1096,11 @@ EOF
 }
 
 @test "discovery: reads the hosts at once, in the hosts file's order" {
-  touch "$FLEET_FIXTURES/slow-nixos" "$FLEET_FIXTURES/slow-zorbas"
+  touch "$FLEET_FIXTURES/slow-daisy" "$FLEET_FIXTURES/slow-zorbas"
   start=$(date +%s)
   run "$FLEET" ls
   [ $(( $(date +%s) - start )) -lt 4 ]
-  [ "$output" = $'nixos agentvm-repos 192.168.122.51\nzorbas agentvm-zorbas 192.168.123.51\nbox3 - -' ]
+  [ "$output" = $'daisy agentvm-daisy 192.168.122.51\nzorbas agentvm-zorbas 192.168.123.51\nbox3 - -' ]
 }
 
 @test "ssh: AGENTVM_KEY is the guests' identity, in the guests' windows too" {
@@ -1112,7 +1112,7 @@ EOF
 }
 
 @test "ssh --local: the host's agentvm key when it exists, in the guest's window too" {
-  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-nixos.json FLEET_HOSTNAME=nixos
+  export AGENTVM_PROJECTS=$FLEET_FIXTURES/projects-daisy.json FLEET_HOSTNAME=daisy
   "$FLEET" --local doctor || true
   ! grep -q -- ' -i ' "$FLEET_FIXTURES/ssh.log" || false
   mkdir -p "$HOME/.agentvm/keys" && touch "$HOME/.agentvm/keys/id_ed25519"
@@ -1124,8 +1124,8 @@ EOF
 @test "tmux.conf: resurrect's post-save hook drops fleet's sessions, its projects' too, from a save" {
   t -f "$ROOT/tmux/dot-config/tmux/tmux.conf" start-server \; show -gv @resurrect-hook-post-save-layout > "$BATS_TEST_TMPDIR/hook"
   save=$BATS_TEST_TMPDIR/tmux_resurrect_x.txt
-  printf '%s\n' $'pane\tfleet\t1\t1\t:*\t1\tt\t:/\t1\tssh\t1\t0' $'pane\tfleet-nixos\t2\t0\t:-\t1\tt\t:/\t1\tssh\t1\t0' \
-    $'pane\tfleet/nixed\t1\t1\t:*\t1\tt\t:/\t1\tssh\t1\t0' $'window\tfleet-nixos/nixed\t1\t:nixed\t1\t:*\tlay\t:' \
+  printf '%s\n' $'pane\tfleet\t1\t1\t:*\t1\tt\t:/\t1\tssh\t1\t0' $'pane\tfleet-daisy\t2\t0\t:-\t1\tt\t:/\t1\tssh\t1\t0' \
+    $'pane\tfleet/nixed\t1\t1\t:*\t1\tt\t:/\t1\tssh\t1\t0' $'window\tfleet-daisy/nixed\t1\t:nixed\t1\t:*\tlay\t:' \
     $'pane\tmine\t1\t1\t:*\t1\tt\t:/\t1\tzsh\t1\t0' $'pane\tfleetwood\t1\t1\t:*\t1\tt\t:/\t1\tzsh\t1\t0' \
     $'window\tfleet\t1\t:overview\t1\t:*\ttiled\t:' $'window\tmine\t1\t:zsh\t1\t:*\tlay\t:' $'state\tfleet\tmine' > "$save"
   # As resurrect's execute_hook runs it: eval "$hook <quoted path>".

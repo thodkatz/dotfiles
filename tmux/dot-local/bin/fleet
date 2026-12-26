@@ -107,7 +107,7 @@ source_missing() {
     [ -r "$(projects_file)" ] ||
       echo "no $(projects_file): no agentvm guests on this machine; drop --local to reach the hosts in $(hosts_file)"
   else
-    [ -r "$(hosts_file)" ] || echo "no hosts file $(hosts_file) (one ssh destination per line, e.g. theo@nixos), or use --local"
+    [ -r "$(hosts_file)" ] || echo "no hosts file $(hosts_file) (one ssh destination per line, e.g. theo@daisy), or use --local"
   fi
 }
 
@@ -1039,7 +1039,7 @@ usage: fleet [--local] [command]
 
 --local: from this host's guest (/etc/agentvm/projects.json), which reaches the
 other hosts' guests; session fleet-<host>.
-Hosts: ~/.config/fleet/hosts, one ssh destination per line (theo@nixos).
+Hosts: ~/.config/fleet/hosts, one ssh destination per line (theo@daisy).
 C-a w: the dashboard and the hosts. In a host's window, C-b is that guest's
 tmux: C-b w its agents, C-b d detaches (Enter attaches again).
 EOF

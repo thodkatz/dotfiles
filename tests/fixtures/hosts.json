@@ -1,7 +1,7 @@
 {
- "me": "nixos",
+ "me": "daisy",
  "hosts": [
-  {"host": "nixos", "guest": "agentvm-repos", "ip": "192.168.122.51", "local": true, "ok": true, "out": null, "veto": null,
+  {"host": "daisy", "guest": "agentvm-daisy", "ip": "192.168.122.51", "local": true, "ok": true, "out": null, "veto": null,
    "free_mib": 4791, "psi_some60": 0.09, "psi_full60": 0.07, "load_per_cpu": 0.455,
    "sessions": [
     {"worktree": "nixed", "project": "nixed", "status": "working", "title": "✳ S2b one tmux across machines", "pane_id": "%6", "agent_kind": "claude", "session": "agents-nixed"},

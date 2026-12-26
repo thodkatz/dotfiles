@@ -27,7 +27,7 @@ Due soon: what someone said to do next, and what waits on the user. Keep it shor
   their theme is plain `dark` now. Its own small change in the `claude` package — from PR #14's handoff; due: asked for,
   not built.
 - The status line on the hosts and in every guest without hand setup, a change in nixed (the user asked how,
-  2026-11-15): `modules/home.nix` links the renderer with `linkDotfile` as it does `fleet` (zorbas and nixos, one
+  2026-11-15): `modules/home.nix` links the renderer with `linkDotfile` as it does `fleet` (zorbas and daisy, one
   switch each) and installs the pinned claude-powerline; `microvms/guest/base.nix` does the same for the guests, where a
   guest whose `/workspace` is one project has no `/workspace/dotfiles` to link from, so nixed has to carry the renderer
   there. To check first: that the renderer finds its config through home-manager's link, and that Claude Code on a host
@@ -41,7 +41,7 @@ Due soon: what someone said to do next, and what waits on the user. Keep it shor
   `/var/tmp/fleet-btop.conf`, from fleet before #16, stays on the guest (nothing writes it now) — waits: harmless.
 - `tests/statusline.bats`' two "without claude-powerline" tests fail where claude-powerline sits in bash's own
   directory (a guest with it system-wide: `/run/current-system/sw/bin`): `NO_PL_PATH` drops that directory, and bash
-  with it (exit 127). Seen in agentvm-repos, 2026-12-20, on master too — from S2c's session; waits: not S2c's.
+  with it (exit 127). Seen in agentvm-daisy, 2026-12-20, on master too — from S2c's session; waits: not S2c's.
 - Spinner verbs for Claude Code (`spinnerVerbs` in the settings), offered to the user with the status line and not asked
   for — from PR #14's handoff; waits on the user: whether they want them.
 - Two gotchas in `docs/knowledge/claude-code-appearance.md` belong in agent-methodology's `tooling-gotchas.md`, being

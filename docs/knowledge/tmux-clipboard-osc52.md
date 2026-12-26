@@ -18,8 +18,8 @@ session sometimes couldn't be pasted anywhere on the laptop.
   `shared/tools/next-session.sh` runs it under `env -u TMUX -u TMUX_PANE`), so Claude Code doesn't know it's in tmux:
   no `load-buffer`, it writes a raw `\e]52;c;…` to the pane (its `--debug-file` log: `clipboard: setClipboard
   mux=none … emit=raw`). Under `external` tmux drops that, so only those sessions (e.g. one in `/workspace`) couldn't
-  copy, on any host; `on` passes it (2026-12-08, nixos's guest: no buffer before, a buffer after). The fix reaches a
-  guest only once its host's checkout is pulled and the guest's tmux reloads `tmux.conf`: nixos's hadn't been pulled.
+  copy, on any host; `on` passes it (2026-12-08, daisy's guest: no buffer before, a buffer after). The fix reaches a
+  guest only once its host's checkout is pulled and the guest's tmux reloads `tmux.conf`: daisy's hadn't been pulled.
 - **A mouse drag can be tested without a person**: start `claude --debug-file <log>` in a detached window, then
   `tmux send-keys -t <window> -l` SGR mouse events (`\e[<0;13;2M`, `\e[<32;30;2M`, `\e[<0;30;2m`: press, drag,
   release on the banner's row 2), and read the log's `clipboard:` lines and `tmux list-buffers`.
