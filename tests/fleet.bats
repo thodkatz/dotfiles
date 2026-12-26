@@ -464,6 +464,16 @@ wait_win() {
   [ ! -e "$FLEET_FIXTURES/vmssh.log" ]
 }
 
+@test "laptop: a host that comes later gets its window before the laptop's, which stays last" {
+  laptop_machine running
+  "$FLEET" up
+  wait_dash 'scratch'
+  t kill-window -t =fleet:zorbas
+  t send-keys -t =fleet:dashboard C-r
+  for _ in $(seq 50); do t list-windows -t =fleet -F '#W' | grep -qx zorbas && break; sleep 0.1; done
+  [ "$(fwins)" = "$(printf '%s\n' 'fleet|dashboard|' 'fleet|nixos|nixos' 'fleet|box3|box3' 'fleet|zorbas|zorbas' 'fleet|laptop|laptop')" ]
+}
+
 @test "laptop: running, its agents are in the list with the laptop's own memory; the preview reads one and Enter lands on it" {
   laptop_machine running
   "$FLEET" up
